@@ -1,5 +1,7 @@
 # Hollow
 
+**Play it:** https://hollow-woad-nine.vercel.app (client on Vercel, game server on Railway, program on Solana devnet).
+
 **Stake. Grow. Cash out alive.** A real-money worm arena on a hollow planet, built for MagicBlock's Solana Blitz.
 
 You stake to enter. **Half your stake becomes your worm. The other half is scattered as pellets across the whole planet**, so a small stake can still eat its way up. Pellets are money. Hit another worm's body with your head and your money spills where you died. To leave with your money, press **E** and survive **30 seconds** while every player sees you on their radar, glowing gold under a beam of light. Draining the pot is a public, skill-based event.
