@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { INNER_RADIUS, MID_RADIUS, OUTER_RADIUS, type Hole } from "@worm/sim";
 import { buildHollowPlanet } from "./planet";
+import { installSkybox } from "./skybox";
 
 const FLIP_SECONDS = 0.7;
 
@@ -19,13 +20,7 @@ export function createStage(container: HTMLElement) {
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x070618); // until the skybox loads
-  // Skybox: a 2:1 equirectangular space panorama wrapped around everything.
-  new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}skybox.webp`, (tex) => {
-    tex.mapping = THREE.EquirectangularReflectionMapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    scene.background = tex;
-  });
+  const skyVideo = installSkybox(scene);
 
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 2, 12000);
 
@@ -141,7 +136,7 @@ export function createStage(container: HTMLElement) {
     return { target: camTarget.clone(), forward: fwd, up: normal.clone().multiplyScalar(side) };
   }
 
-  return { renderer, scene, camera, followCamera, snapCamera, screenToWorld, setHoles, frame };
+  return { renderer, scene, skyVideo, camera, followCamera, snapCamera, screenToWorld, setHoles, frame };
 }
 
 function makeAtmosphere(): THREE.Mesh {
