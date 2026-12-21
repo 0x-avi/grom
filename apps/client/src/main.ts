@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { radiusFor, type Hole, type Ledger, type NetPellet, type NetWorm } from "@worm/sim";
+import { ASHFALL_HOLES, radiusFor, type Hole, type Ledger, type NetPellet, type NetWorm } from "@worm/sim";
 import { Hud, usd, wormLabel } from "./hud";
 import { Input } from "./input";
 import { Connection, defaultServerUrl } from "./net/connection";
@@ -9,7 +9,9 @@ import { Radar } from "./radar";
 import { PelletRenderer } from "./render/pellets";
 import { createStage } from "./render/scene";
 import { WormRenderer } from "./render/worm";
+import { loadGround } from "./render/ground";
 
+loadGround().catch((e) => console.warn("ground heights failed to load; drawing on the sphere", e));
 const stage = createStage(document.getElementById("app")!);
 const wormRenderer = new WormRenderer(stage.scene);
 const pelletRenderer = new PelletRenderer(stage.scene);
@@ -43,7 +45,8 @@ conn.onStatus = (s) => hud.setStatus(s === "open" ? "" : s === "connecting" ? "c
 
 conn.onInit = (m) => {
   myId = m.yourId;
-  holes = m.holes;
+  // The server's holes are the Ashfall openings; use their exact rim shapes for prediction.
+  holes = m.holes.length === ASHFALL_HOLES.length ? ASHFALL_HOLES : m.holes;
   stage.setHoles(m.holes);
   interp.reset();
   predictor.reset();
@@ -98,12 +101,14 @@ function sendInput(now: number) {
     t: "input" as const,
     d: d ? ([+d.x.toFixed(4), +d.y.toFixed(4), +d.z.toFixed(4)] as [number, number, number]) : null,
     b: s.boost,
+    // Which surface the camera is on, so the server can read the keys in the right frame mid-crossing.
+    s: stage.cameraSide(),
   };
   const key = JSON.stringify(msg);
   // Send on change, or as a keep-alive every 250 ms. Camera motion changes `d`, so cap at ~30 Hz.
   if ((key !== lastSent && now - lastSentAt > 1000 / 30) || now - lastSentAt > 250) {
     conn.send(msg);
-    predictor.recordInput(now, d ? { x: d.x, y: d.y, z: d.z } : null, s.boost);
+    predictor.recordInput(now, d ? { x: d.x, y: d.y, z: d.z } : null, s.boost, msg.s);
     lastSent = key;
     lastSentAt = now;
   }
@@ -125,7 +130,7 @@ function frame(now: number) {
   // Others are drawn ~100 ms + half a ping in the past; bring them to the moment your input lands.
   if (playing) worms = extrapolator.apply(worms, myId, (conn.rtt + interp.delayMs) / 1000, holes, now);
   // Your own worm: predicted ahead from the newest server state, so steering responds instantly.
-  const predicted = predictor.predict(now, conn.rtt, currentTarget, currentBoost, holes, dt);
+  const predicted = predictor.predict(now, conn.rtt, currentTarget, currentBoost, holes, dt, stage.cameraSide());
   if (predicted) worms = worms.map((w) => (w.id === myId ? predicted : w));
   const me: NetWorm | undefined = worms.find((w) => w.id === myId);
   const alive = !!me?.alive && me.segments.length > 0 && !me.far;
@@ -161,6 +166,7 @@ function frame(now: number) {
   pelletRenderer.update(pellets.values(), time);
   hud.update(me, worms, myId, { bps: conn.bytesPerSec, rtt: conn.rtt }, ledger, dt);
   radar.draw(stage.frame(), worms, holes, alive ? myId : spectating, time);
+  stage.renderSky(now / 1000);
   stage.renderer.render(stage.scene, stage.camera);
   requestAnimationFrame(frame);
 }

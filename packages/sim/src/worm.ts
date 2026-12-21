@@ -9,6 +9,11 @@ export interface WormInput {
    */
   targetDir: Vec3 | null;
   boost: boolean;
+  /**
+   * The surface the player's camera was on when this input was made. Right after a crossing the
+   * camera and the server disagree for a moment; such an input is mirrored into the new frame.
+   */
+  side?: 1 | -1;
 }
 
 export interface Worm {
@@ -37,6 +42,9 @@ export interface Worm {
   exitStartTick: number;
   /** Hole the head just came through; it can't use it again until it has left it. −1 = none. */
   holeLock: number;
+  /** Heading just before the last crossing (its frame for mirroring stale inputs), and seconds since. */
+  crossHeading: Vec3 | null;
+  crossAge: number;
   input: WormInput;
   hue: number;
 }
@@ -124,6 +132,8 @@ export function createWorm(id: number, pos: Vec3, heading: Vec3, mass: number, h
     dropAccumulator: 0,
     exitStartTick: -1,
     holeLock: -1,
+    crossHeading: null,
+    crossAge: 99,
     input: { targetDir: null, boost: false },
     hue,
   };
@@ -178,8 +188,16 @@ export function moveWorm(w: Worm, dt: number, holes: Hole[] = []): boolean {
   const head = w.trail[0];
   const up = headUp(w);
 
-  if (w.input.targetDir) {
-    const t = tangent(w.input.targetDir, up);
+  w.crossAge += dt;
+  let steer = w.input.targetDir;
+  if (steer && w.input.side && w.input.side !== sideOf(head)) {
+    // The input was made in the other surface's camera frame: around a crossing, the camera's
+    // forward flips while its right stays. Mirror the forward part so a held key keeps its meaning.
+    const ref = w.crossHeading && w.crossAge < 1.5 ? w.crossHeading : w.heading;
+    steer = add(steer, scale(ref, -2 * dot(steer, ref)));
+  }
+  if (steer) {
+    const t = tangent(steer, up);
     // Signed angle from heading to target around the surface up.
     const diff = Math.atan2(dot(cross(w.heading, t), up), dot(w.heading, t));
     const maxTurn = turnRateFor(w.mass) * dt;
@@ -198,12 +216,14 @@ export function moveWorm(w: Worm, dt: number, holes: Hole[] = []): boolean {
   // Holes: walking into one takes you over the lip onto the other surface, now heading
   // away from the hole (like walking off the edge of a sheet onto its underside).
   let switched = false;
-  const hole = holeAt(holes, normalize(newHead));
+  const hole = holeAt(holes, normalize(newHead), sideOf(newHead));
   if (hole < 0) {
     w.holeLock = -1;
   } else if (hole !== w.holeLock) {
     const toSide = sideOf(newHead) === 1 ? -1 : 1;
     newHead = scale(normalize(newHead), surfaceRadius(toSide));
+    w.crossHeading = w.heading;
+    w.crossAge = 0;
     w.heading = scale(w.heading, -1);
     w.holeLock = hole;
     switched = true;

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { MID_RADIUS, radiusFor, segmentTaper, type NetWorm } from "@worm/sim";
+import { INNER_RADIUS, MID_RADIUS, OUTER_RADIUS, radiusFor, segmentTaper, type NetWorm } from "@worm/sim";
+import { toGround } from "./ground";
 
 /** The worm fields the renderer needs (server snapshots provide these). */
 export type RenderWorm = Pick<NetWorm, "id" | "alive" | "boosting" | "exiting" | "far" | "mass" | "hue" | "heading" | "segments">;
@@ -136,6 +137,11 @@ export class WormRenderer {
   private fx = new THREE.Vector3();
   private fz = new THREE.Vector3();
   private c = new THREE.Color();
+  private u = new THREE.Vector3();
+  private lastUp = new THREE.Vector3(0, 1, 0);
+  private lastFwd = new THREE.Vector3(1, 0, 0);
+  /** Where each piece is drawn: the game position moved onto the real rock. */
+  private ground: { x: number; y: number; z: number }[] = [];
   private weights = [0, 0];
   /** Stand-in object whose morph weights InstancedMesh.setMorphAt copies. */
   private morphProbe = new THREE.Mesh();
@@ -203,6 +209,25 @@ export class WormRenderer {
     this.q.setFromRotationMatrix(this.m);
   }
 
+  /**
+   * Rotation for a body piece from its real 3D direction of travel (`forward`, toward the head)
+   * and a preferred up. In a tunnel forward runs along the radius, so up comes from the
+   * neighbouring piece instead of the surface: the body dives through without twisting.
+   */
+  private orientAlong(forward: THREE.Vector3, up: THREE.Vector3) {
+    if (forward.lengthSq() < 1e-8) forward.copy(this.lastFwd);
+    forward.normalize();
+    this.u.copy(up).addScaledVector(forward, -up.dot(forward));
+    if (this.u.lengthSq() < 0.05) this.u.copy(this.lastUp).addScaledVector(forward, -this.lastUp.dot(forward));
+    if (this.u.lengthSq() < 1e-8) this.u.set(0, 1, 0).addScaledVector(forward, -forward.y);
+    this.u.normalize();
+    this.lastUp.copy(this.u);
+    this.lastFwd.copy(forward);
+    this.fz.crossVectors(forward, this.u);
+    this.m.makeBasis(forward, this.u, this.fz);
+    this.q.setFromRotationMatrix(this.m);
+  }
+
   private normalAt(x: number, y: number, z: number) {
     this.n.set(x, y, z);
     // Outward on the outer surface, inward on the inner one.
@@ -223,6 +248,11 @@ export class WormRenderer {
       const segs = w.segments;
       // The wave runs faster while boosting.
       const windTime = time * (w.boosting ? 2 : 1);
+      while (this.ground.length < segs.length) this.ground.push({ x: 0, y: 0, z: 0 });
+      for (let i = 0; i < segs.length; i++) toGround(segs[i], this.ground[i]);
+      const gp = this.ground;
+      // Start the up-vector chain from the tail's surface.
+      this.lastUp.copy(this.normalAt(segs[segs.length - 1].x, segs[segs.length - 1].y, segs[segs.length - 1].z));
       // Draw tail → head so pieces nearer the head render on top where they overlap.
       for (let i = segs.length - 1; i >= 1 && n < MAX_SEGMENTS; i--) {
         const seg = segs[i];
@@ -232,11 +262,15 @@ export class WormRenderer {
         const phase = (((windTime - i * WIND_DELAY) % d) + d) % d;
         const swell = 1 + SWELL * Math.sin((phase / d) * Math.PI * 2);
         const scale = (rr / SEGMENT_RADIUS) * swell;
+        const rad = Math.hypot(seg.x, seg.y, seg.z);
+        const onSurface = Math.abs(rad - OUTER_RADIUS) < 2 || Math.abs(rad - INNER_RADIUS) < 2;
         const up = this.normalAt(seg.x, seg.y, seg.z);
-        const ahead = segs[i - 1];
-        this.fx.set(ahead.x - seg.x, ahead.y - seg.y, ahead.z - seg.z);
-        this.orient(this.fx, up);
-        this.p.set(seg.x, seg.y, seg.z).addScaledVector(up, SEGMENT_LIFT * scale);
+        const g = gp[i];
+        const ahead = gp[i - 1];
+        this.fx.set(ahead.x - g.x, ahead.y - g.y, ahead.z - g.z);
+        // On the ground pieces follow the surface; in a tunnel they follow the tunnel.
+        this.orientAlong(this.fx, onSurface ? up : this.lastUp);
+        this.p.set(g.x, g.y, g.z).addScaledVector(this.u, SEGMENT_LIFT * scale);
         this.s.setScalar(scale);
         this.m.compose(this.p, this.q, this.s);
         this.body.setMatrixAt(n, this.m);
@@ -267,7 +301,8 @@ export class WormRenderer {
         this.fx.set(w.heading.x, w.heading.y, w.heading.z);
         this.orient(this.fx, up);
         mesh.quaternion.copy(this.q);
-        mesh.position.set(h0.x, h0.y, h0.z).addScaledVector(up, HEAD_LIFT * scale);
+        const hg = this.ground[0];
+        mesh.position.set(hg.x, hg.y, hg.z).addScaledVector(up, HEAD_LIFT * scale);
         mesh.scale.setScalar(scale);
         mesh.visible = true;
         // Bite only when the worm actually picks up a pellet: the server shows its money going up.

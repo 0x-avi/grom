@@ -111,6 +111,7 @@ wss.on("connection", (ws) => {
           setInput(world, id, {
             targetDir: msg.d ? { x: msg.d[0], y: msg.d[1], z: msg.d[2] } : null,
             boost: !!msg.b,
+            side: msg.s === 1 || msg.s === -1 ? msg.s : undefined,
           });
         break;
       case "exit":

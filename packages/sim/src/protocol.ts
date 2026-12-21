@@ -29,7 +29,7 @@ const DIR_Q = 32767;
 export type ClientMessage =
   | { t: "hello"; token: string }
   | { t: "join"; stake: number }
-  | { t: "input"; d: [number, number, number] | null; b: boolean }
+  | { t: "input"; d: [number, number, number] | null; b: boolean; s?: 1 | -1 }
   | { t: "exit" }
   | { t: "ping"; c: number }
   | { t: "faucet" }

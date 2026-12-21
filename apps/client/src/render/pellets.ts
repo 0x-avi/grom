@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { toGround } from "./ground";
 import { CONFIG, MID_RADIUS } from "@worm/sim";
 
 export interface RenderPellet {
@@ -31,6 +32,8 @@ export class PelletRenderer {
     scene.add(this.mesh);
   }
 
+  private g = { x: 0, y: 0, z: 0 };
+
   update(pellets: Iterable<RenderPellet>, time: number) {
     let n = 0;
     for (const pel of pellets) {
@@ -39,7 +42,8 @@ export class PelletRenderer {
       const bob = Math.sin(time * 3 + pel.hue * 50) * 1.5;
       this.n.set(pel.x, pel.y, pel.z);
       this.n.multiplyScalar((this.n.length() >= MID_RADIUS ? 1 : -1) / this.n.length());
-      this.p.set(pel.x, pel.y, pel.z).addScaledVector(this.n, r + 2 + bob);
+      toGround(pel, this.g);
+      this.p.set(this.g.x, this.g.y, this.g.z).addScaledVector(this.n, r + 2 + bob);
       this.s.setScalar(r);
       this.m.compose(this.p, this.q, this.s);
       this.mesh.setMatrixAt(n, this.m);

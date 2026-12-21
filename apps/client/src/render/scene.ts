@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { INNER_RADIUS, MID_RADIUS, OUTER_RADIUS, type Hole } from "@worm/sim";
 import { loadAshfall } from "./planet";
-import { installSkybox } from "./skybox";
+import { OrbitalSky } from "./orbitalSky";
 
 const FLIP_SECONDS = 0.7;
 
@@ -13,14 +13,27 @@ const FLIP_SECONDS = 0.7;
  * the camera pitches over the lip with it (forward and up both flip), so W still means "keep going".
  */
 export function createStage(container: HTMLElement) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  // The sky is its own 2D canvas behind the (transparent) game canvas, drawn at full resolution
+  // from the camera's rotation every frame: stars, a galaxy, and a ringed planet and moon that
+  // shatter and re-form now and then.
+  const skyCanvas = document.createElement("canvas");
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  container.appendChild(renderer.domElement);
+  renderer.setClearColor(0x000000, 0);
+  for (const el of [skyCanvas, renderer.domElement]) Object.assign(el.style, { position: "absolute", inset: "0", width: "100%", height: "100%" });
+  container.append(skyCanvas, renderer.domElement);
+  const sizeSky = () => {
+    const b = renderer.getDrawingBufferSize(new THREE.Vector2());
+    skyCanvas.width = b.x;
+    skyCanvas.height = b.y;
+  };
+  sizeSky();
+  const drawSky = OrbitalSky(skyCanvas);
 
   const scene = new THREE.Scene();
-  const skyVideo = installSkybox(scene);
+  scene.background = null;
 
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 2, 12000);
 
@@ -38,7 +51,13 @@ export function createStage(container: HTMLElement) {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    sizeSky();
   });
+
+  /** Draws the sky for the camera as it is now; call right before rendering the scene. */
+  function renderSky(seconds: number) {
+    drawSky.fromCamera(seconds, camera);
+  }
 
   /** The planet and its openings are fixed by the Ashfall model; the server's hole list matches it. */
   function setHoles(_holes: Hole[]) {}
@@ -135,7 +154,12 @@ export function createStage(container: HTMLElement) {
     return { target: camTarget.clone(), forward: fwd, up: normal.clone().multiplyScalar(side) };
   }
 
-  return { renderer, scene, skyVideo, camera, followCamera, snapCamera, screenToWorld, setHoles, frame };
+  /** The surface the camera is on now (it flips over the lip with the worm). */
+  function cameraSide(): 1 | -1 {
+    return side;
+  }
+
+  return { renderer, scene, camera, renderSky, cameraSide, followCamera, snapCamera, screenToWorld, setHoles, frame };
 }
 
 function makeAtmosphere(): THREE.Mesh {
