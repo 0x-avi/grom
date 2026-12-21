@@ -1,0 +1,22 @@
+[package]
+name = "hollow"
+version = "0.1.0"
+edition = "2021"
+description = "Hollow: staked worm arena. Vault + fees on Solana L1, live balances on a MagicBlock Ephemeral Rollup, VRF for fair scatter."
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "hollow"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = { version = "1.2", features = ["init-if-needed"] }
+anchor-spl = "1.2"
+ephemeral-rollups-sdk = { version = "0.20.2", features = ["anchor", "vrf"] }
+ephemeral-vrf-sdk = { version = "0.20.2", features = ["anchor"] }

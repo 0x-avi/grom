@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hollow — stake, grow, cash out</title>
+    <style>
+      :root { --gold: #ffc83c; --ink: #e6edf3; --panel: rgba(6,10,18,.62); --cyan: #5ee7ff; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #05070b; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); }
+      #app { position: fixed; inset: 0; }
+      .hud { position: fixed; pointer-events: none; }
+      .panel { background: var(--panel); border: 1px solid rgba(120,170,255,.14); border-radius: 10px; backdrop-filter: blur(4px); }
+      #stats { top: 12px; left: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.6; min-width: 220px; }
+      #stats .big { font-size: 22px; color: #7ee787; font-weight: 700; }
+      .dim { opacity: .6; }
+      #board { top: 12px; right: 12px; padding: 10px 12px; font-size: 12px; line-height: 1.55; min-width: 210px; }
+      #board h3, #stats h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; opacity: .6; font-weight: 600; }
+      #board .row { display: flex; justify-content: space-between; gap: 12px; }
+      #board .me { color: #7ee787; }
+      #board .ex { color: var(--gold); }
+      #radar { right: 12px; bottom: 12px; width: 190px; height: 190px; border-radius: 50%; }
+      #help { left: 12px; bottom: 12px; font-size: 12px; opacity: .75; padding: 6px 10px; }
+      #help b { color: var(--gold); }
+      #status { top: 50%; left: 50%; transform: translate(-50%,-50%); background: rgba(120,20,30,.8); padding: 8px 14px; border-radius: 8px; font-size: 14px; display: none; z-index: 5; }
+      #exitbar { left: 50%; top: 70px; transform: translateX(-50%); width: 360px; padding: 10px 14px; text-align: center; display: none; border-color: rgba(255,200,60,.5); }
+      #exitbar .t { color: var(--gold); font-size: 15px; font-weight: 700; }
+      .bar { height: 8px; background: rgba(255,255,255,.12); border-radius: 4px; overflow: hidden; margin-top: 6px; }
+      .bar > div { height: 100%; background: var(--gold); width: 0%; transition: width .1s linear; }
+      #feed { left: 50%; bottom: 14px; transform: translateX(-50%); font-size: 12px; text-align: center; line-height: 1.6; }
+      #lobby { inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: auto; background: radial-gradient(ellipse at center, rgba(5,7,11,.25), rgba(5,7,11,.75)); }
+      #card { padding: 26px 30px; width: 400px; text-align: center; }
+      #card h1 { margin: 0; font-size: 40px; letter-spacing: .04em; }
+      #card h1 span { color: var(--cyan); }
+      #card .tag { opacity: .7; font-size: 13px; margin: 4px 0 18px; }
+      #result { font-size: 15px; margin: 0 0 14px; min-height: 20px; }
+      #result.win { color: var(--gold); } #result.lose { color: #ff7b72; }
+      #wallet { font-size: 14px; margin-bottom: 12px; }
+      #wallet b { color: #7ee787; font-size: 18px; }
+      #stakes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+      button { font: inherit; color: var(--ink); background: rgba(94,231,255,.08); border: 1px solid rgba(94,231,255,.35); border-radius: 8px; padding: 10px 0; cursor: pointer; }
+      button:hover:not(:disabled) { background: rgba(94,231,255,.2); }
+      button:disabled { opacity: .35; cursor: not-allowed; }
+      button.sel { background: rgba(94,231,255,.28); border-color: var(--cyan); }
+      #play { width: 100%; font-size: 16px; font-weight: 700; padding: 12px 0; background: rgba(126,231,135,.16); border-color: rgba(126,231,135,.6); }
+      #split { font-size: 12px; opacity: .75; margin: 0 0 14px; line-height: 1.5; }
+      #rules { text-align: left; font-size: 12px; opacity: .7; line-height: 1.6; margin: 16px 0 0; padding-left: 18px; }
+      #faucet { margin-top: 8px; width: 100%; font-size: 12px; padding: 6px 0; display: none; }
+      #ledger { font-size: 11px; opacity: .55; margin-top: 12px; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div id="stats" class="hud panel">
+      <h3>Your worm</h3>
+      <div class="big" id="bal">$0.00</div>
+      <div>length <span id="len">0</span> · on the <span id="side">outer surface</span></div>
+      <div class="dim" style="margin-top:4px">wallet <span id="walletSmall">$0.00</span> · ping <span id="ping">0</span> ms</div>
+      <div class="dim">players <span id="players">0</span> · bots <span id="bots">0</span> · fps <span id="fps">0</span> · <span id="net">0</span> kB/s</div>
+    </div>
+
+    <div id="board" class="hud panel"><h3>Richest worms</h3><div id="rows"></div></div>
+    <canvas id="radar" class="hud"></canvas>
+    <div id="exitbar" class="hud panel"><div class="t" id="exitText">Cashing out…</div><div class="bar"><div id="exitFill"></div></div><div class="dim" style="font-size:11px;margin-top:6px">Everyone can see you on their radar. Survive! (E to cancel)</div></div>
+    <div id="feed" class="hud"></div>
+    <div id="status" class="hud"></div>
+    <div id="help" class="hud panel">WASD / arrows steer · Space boost (burns money) · <b>E cash out</b> (survive 30 s) · rings are holes to the inner world</div>
+
+    <div id="lobby" class="hud">
+      <div id="card" class="panel">
+        <h1>H<span>o</span>llow</h1>
+        <div class="tag">Stake. Grow. Cash out alive.</div>
+        <div id="result"></div>
+        <div id="wallet">demo wallet <b id="credits">$0.00</b></div>
+        <div id="stakes"></div>
+        <div id="split"></div>
+        <button id="play">Play</button>
+        <button id="faucet">Wallet empty — refill demo credits</button>
+        <ol id="rules">
+          <li>Half your stake becomes your worm; the other half is scattered over the whole planet as pellets.</li>
+          <li>Pellets are money. Eat to grow. Boost burns your money into pellets behind you.</li>
+          <li>Touch another worm's body with your head and you die: your money spills where you fell.</li>
+          <li>Press E to cash out: survive 30 s while everyone sees you on the radar.</li>
+        </ol>
+        <div id="ledger"></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

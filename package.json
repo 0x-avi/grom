@@ -1,0 +1,12 @@
+{
+  "name": "worm-game",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter @worm/server --filter @worm/client dev",
+    "build": "pnpm --filter @worm/client build",
+    "test": "pnpm --filter @worm/sim test",
+    "typecheck": "pnpm -r typecheck",
+    "dev:client": "pnpm --filter @worm/client dev",
+    "dev:server": "pnpm --filter @worm/server dev"
+  }
+}

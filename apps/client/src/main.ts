@@ -1,0 +1,166 @@
+import * as THREE from "three";
+import { radiusFor, type Hole, type Ledger, type NetPellet, type NetWorm } from "@worm/sim";
+import { Hud, usd, wormLabel } from "./hud";
+import { Input } from "./input";
+import { Connection, defaultServerUrl } from "./net/connection";
+import { Interpolator } from "./net/interp";
+import { Predictor } from "./net/predict";
+import { Radar } from "./radar";
+import { PelletRenderer } from "./render/pellets";
+import { createStage } from "./render/scene";
+import { WormRenderer } from "./render/worm";
+
+const stage = createStage(document.getElementById("app")!);
+const wormRenderer = new WormRenderer(stage.scene);
+const pelletRenderer = new PelletRenderer(stage.scene);
+const input = new Input();
+const hud = new Hud();
+const radar = new Radar(document.getElementById("radar") as HTMLCanvasElement);
+const interp = new Interpolator();
+const predictor = new Predictor();
+
+/** A demo "wallet": a random token kept in this browser. Iteration 4 swaps this for a Solana wallet. */
+function walletToken(): string {
+  let t = localStorage.getItem("hollow-token");
+  if (!t) {
+    t = crypto.getRandomValues(new Uint32Array(4)).join("-");
+    localStorage.setItem("hollow-token", t);
+  }
+  return t;
+}
+
+// ---- network state ----
+let myId = 0;
+let holes: Hole[] = [];
+let ledger: Ledger | null = null;
+let playing = false;
+let lastResult: { kind: "win" | "lose"; text: string } | undefined;
+const pellets = new Map<number, NetPellet>();
+const conn = new Connection(defaultServerUrl());
+
+conn.onStatus = (s) => hud.setStatus(s === "open" ? "" : s === "connecting" ? "connecting to server…" : "disconnected — retrying…");
+
+conn.onInit = (m) => {
+  myId = m.yourId;
+  holes = m.holes;
+  stage.setHoles(m.holes);
+  interp.reset();
+  predictor.reset();
+  pellets.clear();
+  for (const p of m.pellets) pellets.set(p.id, p);
+  conn.send({ t: "hello", token: walletToken() });
+};
+
+conn.onAccount = (m) => {
+  hud.setCredits(m.credits);
+  if (playing && !m.playing) hud.showLobby(true, lastResult);
+  if (!m.playing && !playing) hud.showLobby(true, lastResult);
+  playing = m.playing;
+  if (playing) hud.showLobby(false);
+};
+
+conn.onSnapshot = (m) => {
+  interp.push(m.tick, m.worms);
+  predictor.onSnapshot(m.worms.find((w) => w.id === myId), performance.now());
+  ledger = m.ledger;
+  for (const p of m.pelletsAdded) pellets.set(p.id, p);
+  for (const id of m.pelletsRemoved) pellets.delete(id);
+  for (const d of m.deaths) {
+    if (d.victimId === myId) {
+      lastResult = { kind: "lose", text: d.killerId ? `${wormLabel(d.killerId)} cut you off. ${usd(d.mass)} spilled where you died.` : `You died. ${usd(d.mass)} spilled.` };
+    } else if (d.killerId === myId) hud.feed(`You cut off ${wormLabel(d.victimId)} — ${usd(d.mass)} spilled`);
+    else if (d.mass >= 300) hud.feed(`${wormLabel(d.victimId)} died with ${usd(d.mass)}`);
+  }
+  for (const e of m.exits) {
+    if (e.wormId === myId) lastResult = { kind: "win", text: `Cashed out ${usd(e.payout)}!` };
+    else hud.feed(`${wormLabel(e.wormId)} escaped with ${usd(e.payout)}`);
+  }
+};
+
+hud.onPlay = (stake) => {
+  lastResult = undefined;
+  conn.send({ t: "join", stake });
+};
+hud.onFaucet = () => conn.send({ t: "faucet" });
+
+// ---- input → server ----
+let lastSent = "";
+let lastSentAt = 0;
+let currentTarget: THREE.Vector3 | null = null;
+let currentBoost = false;
+function sendInput(now: number) {
+  const s = input.read();
+  currentTarget = s.dx === 0 && s.dy === 0 ? null : stage.screenToWorld(s.dx, s.dy);
+  currentBoost = s.boost;
+  const d = currentTarget;
+  const msg = {
+    t: "input" as const,
+    d: d ? ([+d.x.toFixed(4), +d.y.toFixed(4), +d.z.toFixed(4)] as [number, number, number]) : null,
+    b: s.boost,
+  };
+  const key = JSON.stringify(msg);
+  // Send on change, or as a keep-alive every 250 ms. Camera motion changes `d`, so cap at ~30 Hz.
+  if ((key !== lastSent && now - lastSentAt > 1000 / 30) || now - lastSentAt > 250) {
+    conn.send(msg);
+    lastSent = key;
+    lastSentAt = now;
+  }
+}
+
+// ---- frame loop ----
+const headVec = new THREE.Vector3();
+let wasAlive = false;
+let last = performance.now();
+let time = 0;
+let spectating = 0;
+
+function frame(now: number) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  time += dt;
+
+  let worms = interp.sample(now);
+  // Your own worm: predicted ahead from the newest server state, so steering responds instantly.
+  const predicted = predictor.predict(now, conn.rtt, currentTarget, currentBoost, holes, dt);
+  if (predicted) worms = worms.map((w) => (w.id === myId ? predicted : w));
+  const me: NetWorm | undefined = worms.find((w) => w.id === myId);
+  const alive = !!me?.alive && me.segments.length > 0 && !me.far;
+
+  if (hud.lobbyShown && input.consumePressed("Enter")) hud.onPlay(hud.stake);
+  if (alive && input.consumePressed("KeyE")) conn.send({ t: "exit" });
+  if (alive && input.consumePressed("KeyK")) conn.send({ t: "kill" });
+
+  if (alive) {
+    const h = me!.segments[0];
+    headVec.set(h.x, h.y, h.z);
+    if (!wasAlive) stage.snapCamera(headVec, new THREE.Vector3(me!.heading.x, me!.heading.y, me!.heading.z));
+    stage.followCamera(headVec, radiusFor(me!.mass), dt);
+    sendInput(now);
+  } else {
+    // Lobby / dead: drift along behind the richest worm so the planet stays alive behind the menu.
+    const live = worms.filter((w) => w.alive && w.segments.length && !w.far);
+    let target = live.find((w) => w.id === spectating);
+    if (!target && live.length) {
+      target = live.sort((a, b) => b.mass - a.mass)[0];
+      spectating = target.id;
+      const h = target.segments[0];
+      stage.snapCamera(new THREE.Vector3(h.x, h.y, h.z), new THREE.Vector3(target.heading.x, target.heading.y, target.heading.z));
+    }
+    if (target) {
+      const h = target.segments[0];
+      stage.followCamera(headVec.set(h.x, h.y, h.z), radiusFor(target.mass) + 12, dt);
+    }
+  }
+  wasAlive = alive;
+
+  wormRenderer.update(worms, time);
+  pelletRenderer.update(pellets.values(), time);
+  hud.update(me, worms, myId, { bps: conn.bytesPerSec, rtt: conn.rtt }, ledger, dt);
+  radar.draw(stage.frame(), worms, holes, alive ? myId : spectating, time);
+  stage.renderer.render(stage.scene, stage.camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Debug handles for the console.
+Object.assign(window as object, { stage, interp, pellets, conn, getMyId: () => myId, getHoles: () => holes });

@@ -1,0 +1,9 @@
+node_modules
+dist
+target/
+*-keypair.json
+id.json
+.env
+.env.*
+.DS_Store
+.claude/settings.local.json
