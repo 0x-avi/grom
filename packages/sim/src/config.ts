@@ -9,7 +9,7 @@ export const CONFIG = {
    */
   planetRadius: 850,
   /** Must exceed the largest collision/eat reach so the two surfaces never interact. */
-  shellThickness: 100,
+  shellThickness: 139, // Ashfall: crust radius 19 → 850, basalt interior ~15.9 → 711
   holeCount: 8,
   /** Hole radius, in units along the outer surface. Bigger than the fattest worm. */
   holeRadius: 95,

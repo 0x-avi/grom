@@ -40,3 +40,4 @@ export {
   type WorldEvent,
 } from "./world";
 export * from "./protocol";
+export { ASHFALL_HOLES, ASHFALL_SCALE } from "./ashfall";

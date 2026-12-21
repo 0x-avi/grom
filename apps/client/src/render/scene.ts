@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { INNER_RADIUS, MID_RADIUS, OUTER_RADIUS, type Hole } from "@worm/sim";
-import { buildHollowPlanet } from "./planet";
+import { loadAshfall } from "./planet";
 import { installSkybox } from "./skybox";
 
 const FLIP_SECONDS = 0.7;
@@ -24,13 +24,15 @@ export function createStage(container: HTMLElement) {
 
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 2, 12000);
 
-  // Soft ambient + a "headlamp" sun that follows the camera (lights the inside too).
-  scene.add(new THREE.AmbientLight(0x8aa4c8, 0.9));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+  // Low ambient + a warm "headlamp" sun that follows the camera (lights the inside too).
+  scene.add(new THREE.AmbientLight(0x9aa0b8, 0.55));
+  const sun = new THREE.DirectionalLight(0xffe4c4, 2.4);
   scene.add(sun, sun.target);
 
-  let planet: THREE.Group | null = null;
   scene.add(makeAtmosphere());
+  loadAshfall()
+    .then((planet) => scene.add(planet))
+    .catch((e) => console.error("planet model failed to load", e));
 
   window.addEventListener("resize", () => {
     camera.aspect = window.innerWidth / window.innerHeight;
@@ -38,11 +40,8 @@ export function createStage(container: HTMLElement) {
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  function setHoles(holes: Hole[]) {
-    if (planet) scene.remove(planet);
-    planet = buildHollowPlanet(holes);
-    scene.add(planet);
-  }
+  /** The planet and its openings are fixed by the Ashfall model; the server's hole list matches it. */
+  function setHoles(_holes: Hole[]) {}
 
   // ---- camera state ----
   const camTarget = new THREE.Vector3(0, OUTER_RADIUS, 0);
@@ -141,7 +140,7 @@ export function createStage(container: HTMLElement) {
 
 function makeAtmosphere(): THREE.Mesh {
   const mat = new THREE.MeshBasicMaterial({
-    color: 0x3a7bd5,
+    color: 0xd58a4a, // warm haze around the rust crust
     transparent: true,
     opacity: 0.12,
     side: THREE.BackSide,

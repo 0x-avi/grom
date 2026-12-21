@@ -1,6 +1,7 @@
 import { CONFIG, INNER_RADIUS, OUTER_RADIUS } from "./config";
 import { PelletField, type Pellet } from "./pellets";
-import { generateHoles, holeAt, pushOutOfHoles, type Hole } from "./planet";
+import { ASHFALL_HOLES } from "./ashfall";
+import { holeAt, pushOutOfHoles, type Hole } from "./planet";
 import { createRng, type Rng } from "./rng";
 import { SegmentGrid } from "./segments";
 import { cross, dot, normalize, scale, add, type Vec3 } from "./vec3";
@@ -43,7 +44,8 @@ export function createWorld(seed = 1): World {
   const world: World = {
     tick: 0,
     rng,
-    holes: generateHoles(rng),
+    // The Ashfall planet's real openings (fixed by the model, the same every round).
+    holes: ASHFALL_HOLES.map((h) => ({ dir: { ...h.dir }, angle: h.angle })),
     worms: new Map(),
     pellets: new PelletField(),
     bodies: new SegmentGrid(),

@@ -1,4 +1,4 @@
-import { CONFIG, MID_RADIUS, type Hole, type NetWorm, type Vec3 } from "@worm/sim";
+import { CONFIG, MID_RADIUS, OUTER_RADIUS, type Hole, type NetWorm, type Vec3 } from "@worm/sim";
 import * as THREE from "three";
 
 /** Surface distance shown from the centre to the edge of the radar. */
@@ -96,7 +96,7 @@ export class Radar {
       ctx.strokeStyle = "rgba(94,231,255,.85)";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(s.sx, s.sy, Math.max(3, (CONFIG.holeRadius / RANGE) * R), 0, Math.PI * 2);
+      ctx.arc(s.sx, s.sy, Math.max(3, ((h.angle * OUTER_RADIUS) / RANGE) * R), 0, Math.PI * 2);
       ctx.stroke();
     }
 
