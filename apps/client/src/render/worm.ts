@@ -6,24 +6,69 @@ import { MID_RADIUS, radiusFor, segmentTaper, type NetWorm } from "@worm/sim";
 export type RenderWorm = Pick<NetWorm, "id" | "alive" | "boosting" | "exiting" | "far" | "mass" | "hue" | "heading" | "segments">;
 
 const MAX_SEGMENTS = 4000;
-/** Riftworm models: +X forward, +Y up, about 0.95 units in radius. */
-const MODEL_RADIUS = 0.95;
+/**
+ * Riftworm "Surface motion" models: +X forward, +Y away from the planet, morph-target animated.
+ * A segment's body is SEGMENT_RADIUS units round; its pivot sits SEGMENT_LIFT above the ground,
+ * the head's HEAD_LIFT above it (the 17° resting pitch is already in the head geometry).
+ */
+const SEGMENT_RADIUS = 0.915;
+const SEGMENT_LIFT = 0.915;
+const HEAD_LIFT = 1.08;
+/** The Wind wave runs toward the tail with this delay per piece (seconds). */
+const WIND_DELAY = 0.14;
 /** Hue of the model's own pink, so heads can be shifted to each worm's hue. */
 const BASE_HUE = 0.94;
 
-/** Loads one GLB and returns its first mesh's geometry with node transforms baked in. */
-async function loadGeometry(url: string): Promise<THREE.BufferGeometry> {
+/** Morph-weight keyframes of a glTF clip, sampled linearly. */
+class WeightClip {
+  constructor(
+    private times: Float32Array,
+    private values: Float32Array,
+    private n: number,
+    readonly duration: number,
+  ) {}
+  static from(clip: THREE.AnimationClip): WeightClip {
+    const track = clip.tracks.find((t) => t.name.endsWith(".morphTargetInfluences"))!;
+    const n = track.values.length / track.times.length;
+    return new WeightClip(track.times as Float32Array, track.values as Float32Array, n, clip.duration);
+  }
+  sample(t: number, out: number[]) {
+    const { times, values, n } = this;
+    if (t <= times[0]) {
+      for (let k = 0; k < n; k++) out[k] = values[k];
+      return out;
+    }
+    const last = times.length - 1;
+    if (t >= times[last]) {
+      for (let k = 0; k < n; k++) out[k] = values[last * n + k];
+      return out;
+    }
+    let i = 0;
+    while (times[i + 1] < t) i++;
+    const f = (t - times[i]) / (times[i + 1] - times[i]);
+    for (let k = 0; k < n; k++) out[k] = values[i * n + k] + (values[(i + 1) * n + k] - values[i * n + k]) * f;
+    return out;
+  }
+}
+
+interface Loaded {
+  geometry: THREE.BufferGeometry;
+  clip: WeightClip;
+}
+
+/** Loads a GLB's first mesh (node transforms baked in) and its first animation's morph weights. */
+async function loadModel(url: string): Promise<Loaded> {
   const gltf = await new GLTFLoader().loadAsync(url);
   gltf.scene.updateMatrixWorld(true);
-  let geo: THREE.BufferGeometry | null = null;
+  let geometry: THREE.BufferGeometry | null = null;
   gltf.scene.traverse((o) => {
-    if (!geo && (o as THREE.Mesh).isMesh) {
+    if (!geometry && (o as THREE.Mesh).isMesh) {
       const mesh = o as THREE.Mesh;
-      geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+      geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
     }
   });
-  if (!geo) throw new Error(`no mesh in ${url}`);
-  return geo;
+  if (!geometry) throw new Error(`no mesh in ${url}`);
+  return { geometry, clip: WeightClip.from(gltf.animations[0]) };
 }
 
 /** Turns vertex colours into a brightness mask, so the per-instance colour paints the body. */
@@ -55,11 +100,23 @@ function tintedHead(base: THREE.BufferGeometry, hue: number): THREE.BufferGeomet
   return geo;
 }
 
-/** Draws worm bodies as one InstancedMesh of Riftworm segments, plus a Riftworm head per worm. */
+interface Head {
+  mesh: THREE.Mesh;
+  hue: number;
+  lastMass: number;
+  /** Seconds into the Eat clip, or -1 when not biting. */
+  bite: number;
+}
+
+/**
+ * Worm bodies: one InstancedMesh of Riftworm segments with per-instance morph weights (the Wind
+ * wave rolling toward the tail). Heads: one mesh per worm, recoloured, playing Eat on each bite.
+ */
 export class WormRenderer {
   private body: THREE.InstancedMesh;
-  private headBase: THREE.BufferGeometry | null = null;
-  private heads = new Map<number, { mesh: THREE.Mesh; hue: number }>();
+  private headModel: Loaded | null = null;
+  private wind: WeightClip | null = null;
+  private heads = new Map<number, Head>();
   /** Gold light beams over worms that are cashing out, visible from far away. */
   private beams = new Map<number, THREE.Mesh>();
   private beamGeo = new THREE.CylinderGeometry(1, 1, 1, 16, 1, true).translate(0, 0.5, 0);
@@ -73,10 +130,14 @@ export class WormRenderer {
   private fx = new THREE.Vector3();
   private fz = new THREE.Vector3();
   private c = new THREE.Color();
+  private weights = [0, 0];
+  /** Stand-in object whose morph weights InstancedMesh.setMorphAt copies. */
+  private morphProbe = new THREE.Mesh();
+  private lastTime = 0;
 
   constructor(private scene: THREE.Scene) {
     // Plain white spheres until the model loads.
-    const sphere = new THREE.SphereGeometry(MODEL_RADIUS, 16, 12);
+    const sphere = new THREE.SphereGeometry(SEGMENT_RADIUS, 16, 12);
     sphere.setAttribute("color", new THREE.Float32BufferAttribute(new Array(sphere.attributes.position.count * 3).fill(1), 3));
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.6, metalness: 0.05 });
     this.body = new THREE.InstancedMesh(sphere, mat, MAX_SEGMENTS);
@@ -85,47 +146,55 @@ export class WormRenderer {
     // Instances move every frame; three's cached bounding sphere goes stale and would cull the worm.
     this.body.frustumCulled = false;
     scene.add(this.body);
+    this.morphProbe.morphTargetInfluences = this.weights;
 
     const base = import.meta.env.BASE_URL;
-    loadGeometry(`${base}models/riftworm-segment.glb`)
-      .then((geo) => {
-        toMask(geo);
+    loadModel(`${base}models/riftworm-segment.glb`)
+      .then(({ geometry, clip }) => {
+        toMask(geometry);
         this.body.geometry.dispose();
-        this.body.geometry = geo;
+        this.body.geometry = geometry;
+        this.body.updateMorphTargets();
+        // Sized for every possible instance: setMorphAt would size it by the current count.
+        const stride = geometry.morphAttributes.position.length + 1; // base influence + each target
+        this.body.morphTexture = new THREE.DataTexture(new Float32Array(stride * MAX_SEGMENTS), stride, MAX_SEGMENTS, THREE.RedFormat, THREE.FloatType);
+        (this.body.material as THREE.Material).needsUpdate = true;
+        this.wind = clip;
       })
       .catch((e) => console.warn("segment model failed to load, keeping spheres", e));
-    loadGeometry(`${base}models/riftworm-head.glb`)
-      .then((geo) => {
-        this.headBase = geo;
-        // Rebuild heads made before the model arrived.
-        for (const [id, h] of this.heads) {
-          this.scene.remove(h.mesh);
-          h.mesh.geometry.dispose();
-          this.heads.delete(id);
-        }
-      })
+    loadModel(`${base}models/riftworm-head.glb`)
+      .then((m) => (this.headModel = m))
       .catch((e) => console.warn("head model failed to load", e));
   }
 
-  private headFor(w: RenderWorm): THREE.Mesh | null {
-    if (!this.headBase) return null;
+  /** Start the Eat animation for a worm (no-op while one is already playing). */
+  bite(id: number) {
+    const h = this.heads.get(id);
+    if (h && h.bite < 0) h.bite = 0;
+  }
+
+  private headFor(w: RenderWorm): Head | null {
+    const model = this.headModel;
+    if (!model) return null;
     const have = this.heads.get(w.id);
-    if (have && have.hue === w.hue) return have.mesh;
+    if (have && have.hue === w.hue) return have;
     if (have) {
       this.scene.remove(have.mesh);
       have.mesh.geometry.dispose();
     }
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.05, emissive: 0xffb020, emissiveIntensity: 0 });
-    const mesh = new THREE.Mesh(tintedHead(this.headBase, w.hue), mat);
+    const mesh = new THREE.Mesh(tintedHead(model.geometry, w.hue), mat);
+    mesh.updateMorphTargets();
     mesh.frustumCulled = false;
     this.scene.add(mesh);
-    this.heads.set(w.id, { mesh, hue: w.hue });
-    return mesh;
+    const head: Head = { mesh, hue: w.hue, lastMass: w.mass, bite: -1 };
+    this.heads.set(w.id, head);
+    return head;
   }
 
   /** Builds a rotation with local +X along `forward` and +Y along `up` (surface normal). */
   private orient(forward: THREE.Vector3, up: THREE.Vector3) {
-    // Remove any part of forward along the normal so the piece lies flat on the surface.
+    // Project forward onto the tangent plane so the piece lies flat on the surface.
     forward.addScaledVector(up, -forward.dot(up));
     if (forward.lengthSq() < 1e-8) forward.set(1, 0, 0).addScaledVector(up, -up.x);
     forward.normalize();
@@ -142,25 +211,36 @@ export class WormRenderer {
   }
 
   update(worms: Iterable<RenderWorm>, time: number) {
+    const dt = Math.max(0, Math.min(0.1, time - this.lastTime));
+    this.lastTime = time;
     let n = 0;
     const seen = new Set<number>();
+    const wind = this.wind;
     for (const w of worms) {
       if (!w.alive || w.far || !w.segments.length) continue;
       seen.add(w.id);
       const r = radiusFor(w.mass);
       const segs = w.segments;
+      // The wave runs faster while boosting.
+      const windTime = time * (w.boosting ? 2 : 1);
       // Draw tail → head so pieces nearer the head render on top where they overlap.
       for (let i = segs.length - 1; i >= 1 && n < MAX_SEGMENTS; i--) {
         const seg = segs[i];
         const rr = r * segmentTaper(i, segs.length);
+        const scale = rr / SEGMENT_RADIUS;
         const up = this.normalAt(seg.x, seg.y, seg.z);
         const ahead = segs[i - 1];
         this.fx.set(ahead.x - seg.x, ahead.y - seg.y, ahead.z - seg.z);
         this.orient(this.fx, up);
-        this.p.set(seg.x, seg.y, seg.z).addScaledVector(up, rr * 0.75);
-        this.s.setScalar(rr / MODEL_RADIUS);
+        this.p.set(seg.x, seg.y, seg.z).addScaledVector(up, SEGMENT_LIFT * scale);
+        this.s.setScalar(scale);
         this.m.compose(this.p, this.q, this.s);
         this.body.setMatrixAt(n, this.m);
+        if (wind) {
+          const d = wind.duration;
+          wind.sample((((windTime - i * WIND_DELAY) % d) + d) % d, this.weights);
+          this.body.setMorphAt(n, this.morphProbe);
+        }
         // Each player's colour, in slight bands; boost makes the body pulse brighter.
         const band = Math.floor(i / 3) % 2 === 0 ? 0.5 : 0.43;
         const glow = w.boosting ? 0.12 + 0.1 * Math.sin(time * 20 - i * 0.6) : 0;
@@ -178,13 +258,26 @@ export class WormRenderer {
       const up = this.normalAt(h0.x, h0.y, h0.z);
       const head = this.headFor(w);
       if (head) {
+        const mesh = head.mesh;
+        const scale = r / SEGMENT_RADIUS;
         this.fx.set(w.heading.x, w.heading.y, w.heading.z);
         this.orient(this.fx, up);
-        head.quaternion.copy(this.q);
-        head.position.set(h0.x, h0.y, h0.z).addScaledVector(up, r * 1.08 * 0.75);
-        head.scale.setScalar((r * 1.12) / MODEL_RADIUS);
-        head.visible = true;
-        const mat = head.material as THREE.MeshStandardMaterial;
+        mesh.quaternion.copy(this.q);
+        mesh.position.set(h0.x, h0.y, h0.z).addScaledVector(up, HEAD_LIFT * scale);
+        mesh.scale.setScalar(scale);
+        mesh.visible = true;
+        // Bite whenever the worm gains money (others), or when told to (your own worm, ahead of contact).
+        if (w.mass > head.lastMass && head.bite < 0) head.bite = 0;
+        head.lastMass = w.mass;
+        const eat = this.headModel!.clip;
+        const infl = mesh.morphTargetInfluences!;
+        if (head.bite >= 0) {
+          eat.sample(head.bite, this.weights);
+          head.bite += dt;
+          if (head.bite > eat.duration) head.bite = -1;
+        } else this.weights.fill(0);
+        for (let k = 0; k < infl.length; k++) infl[k] = this.weights[k] ?? 0;
+        const mat = mesh.material as THREE.MeshStandardMaterial;
         mat.emissiveIntensity = w.exiting ? 0.35 + 0.25 * Math.sin(time * 6) : w.boosting ? 0.15 : 0;
       }
 
@@ -209,5 +302,6 @@ export class WormRenderer {
     this.body.count = n;
     this.body.instanceMatrix.needsUpdate = true;
     if (this.body.instanceColor) this.body.instanceColor.needsUpdate = true;
+    if (this.body.morphTexture) this.body.morphTexture.needsUpdate = true;
   }
 }

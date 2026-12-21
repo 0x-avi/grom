@@ -19,6 +19,9 @@ export class Interpolator {
   /** localTime − serverTickTime, estimated from the lowest-latency packets. */
   private offset: number | null = null;
 
+  /** How far behind the newest snapshot this draws, in ms. */
+  readonly delayMs = DELAY_TICKS * TICK_MS;
+
   reset() {
     this.snaps = [];
     this.offset = null;

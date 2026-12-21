@@ -1,10 +1,10 @@
 import * as THREE from "three";
-import { radiusFor, type Hole, type Ledger, type NetPellet, type NetWorm } from "@worm/sim";
+import { CONFIG, radiusFor, type Hole, type Ledger, type NetPellet, type NetWorm } from "@worm/sim";
 import { Hud, usd, wormLabel } from "./hud";
 import { Input } from "./input";
 import { Connection, defaultServerUrl } from "./net/connection";
 import { Interpolator } from "./net/interp";
-import { Predictor } from "./net/predict";
+import { Extrapolator, Predictor } from "./net/predict";
 import { Radar } from "./radar";
 import { PelletRenderer } from "./render/pellets";
 import { createStage } from "./render/scene";
@@ -18,6 +18,7 @@ const hud = new Hud();
 const radar = new Radar(document.getElementById("radar") as HTMLCanvasElement);
 const interp = new Interpolator();
 const predictor = new Predictor();
+const extrapolator = new Extrapolator();
 
 /** A demo "wallet": a random token kept in this browser. Iteration 4 swaps this for a Solana wallet. */
 function walletToken(): string {
@@ -102,8 +103,27 @@ function sendInput(now: number) {
   // Send on change, or as a keep-alive every 250 ms. Camera motion changes `d`, so cap at ~30 Hz.
   if ((key !== lastSent && now - lastSentAt > 1000 / 30) || now - lastSentAt > 250) {
     conn.send(msg);
+    predictor.recordInput(now, d ? { x: d.x, y: d.y, z: d.z } : null, s.boost);
     lastSent = key;
     lastSentAt = now;
+  }
+}
+
+/** Open the mouth ~0.3 s before your head reaches a pellet (the Eat clip's wind-up). */
+function biteIfFoodAhead(me: NetWorm) {
+  const h = me.segments[0];
+  const r = radiusFor(me.mass);
+  const speed = me.boosting ? CONFIG.boostSpeed : CONFIG.baseSpeed;
+  const reach = r + CONFIG.pelletBaseRadius + r * CONFIG.eatReach + speed * 0.3;
+  const reach2 = reach * reach;
+  for (const p of pellets.values()) {
+    const dx = p.x - h.x;
+    const dy = p.y - h.y;
+    const dz = p.z - h.z;
+    if (dx * dx + dy * dy + dz * dz < reach2 && dx * me.heading.x + dy * me.heading.y + dz * me.heading.z > 0) {
+      wormRenderer.bite(me.id);
+      return;
+    }
   }
 }
 
@@ -120,6 +140,8 @@ function frame(now: number) {
   time += dt;
 
   let worms = interp.sample(now);
+  // Others are drawn ~100 ms + half a ping in the past; bring them to the moment your input lands.
+  if (playing) worms = extrapolator.apply(worms, myId, (conn.rtt + interp.delayMs) / 1000, holes, now);
   // Your own worm: predicted ahead from the newest server state, so steering responds instantly.
   const predicted = predictor.predict(now, conn.rtt, currentTarget, currentBoost, holes, dt);
   if (predicted) worms = worms.map((w) => (w.id === myId ? predicted : w));
@@ -153,6 +175,7 @@ function frame(now: number) {
   }
   wasAlive = alive;
 
+  if (alive) biteIfFoodAhead(me!);
   wormRenderer.update(worms, time);
   pelletRenderer.update(pellets.values(), time);
   hud.update(me, worms, myId, { bps: conn.bytesPerSec, rtt: conn.rtt }, ledger, dt);

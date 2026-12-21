@@ -22,11 +22,25 @@ export function installSkybox(scene: THREE.Scene) {
   const base = import.meta.env.BASE_URL;
   scene.background = new THREE.Color(0x070618);
 
-  new THREE.TextureLoader().load(`${base}skybox.webp`, (tex) => {
-    tex.mapping = THREE.EquirectangularReflectionMapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    // Don't replace the video if it already started.
-    if (!(scene.background instanceof THREE.VideoTexture)) scene.background = tex;
+  // The sky is a huge sphere seen from inside, not scene.background: three converts an
+  // equirectangular background to a cube map once and caches it, which freezes (or blanks) a video.
+  const geo = new THREE.SphereGeometry(9000, 64, 32);
+  geo.scale(-1, 1, 1); // look at the inside, with the panorama the right way round
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthWrite: false, fog: false, toneMapped: false });
+  const sky = new THREE.Mesh(geo, mat);
+  sky.renderOrder = -1;
+  sky.frustumCulled = false;
+  scene.add(sky);
+
+  const setMap = (t: THREE.Texture) => {
+    t.colorSpace = THREE.SRGBColorSpace;
+    mat.map = t;
+    mat.needsUpdate = true;
+  };
+
+  let videoOn = false;
+  new THREE.TextureLoader().load(`${base}skybox.webp`, (t) => {
+    if (!videoOn) setMap(t);
   });
 
   const video = document.createElement("video");
@@ -38,10 +52,14 @@ export function installSkybox(scene: THREE.Scene) {
   video.crossOrigin = "anonymous";
 
   const tex = new THREE.VideoTexture(video);
-  tex.mapping = THREE.EquirectangularReflectionMapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-
-  video.addEventListener("playing", () => (scene.background = tex), { once: true });
+  video.addEventListener(
+    "playing",
+    () => {
+      videoOn = true;
+      setMap(tex);
+    },
+    { once: true },
+  );
   const start = () => video.play().catch(() => {});
   start();
   // Browsers that block autoplay will allow it after the first click or key press.
