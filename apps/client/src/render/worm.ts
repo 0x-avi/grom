@@ -110,7 +110,7 @@ interface Head {
 
 /**
  * Worm bodies: one InstancedMesh of Riftworm segments with per-instance morph weights (the Wind
- * wave rolling toward the tail). Heads: one mesh per worm, recoloured, playing Eat on each bite.
+ * wave rolling toward the tail). Heads: one mesh per worm, recoloured, playing Eat each time it picks up a pellet.
  */
 export class WormRenderer {
   private body: THREE.InstancedMesh;
@@ -165,12 +165,6 @@ export class WormRenderer {
     loadModel(`${base}models/riftworm-head.glb`)
       .then((m) => (this.headModel = m))
       .catch((e) => console.warn("head model failed to load", e));
-  }
-
-  /** Start the Eat animation for a worm (no-op while one is already playing). */
-  bite(id: number) {
-    const h = this.heads.get(id);
-    if (h && h.bite < 0) h.bite = 0;
   }
 
   private headFor(w: RenderWorm): Head | null {
@@ -266,7 +260,7 @@ export class WormRenderer {
         mesh.position.set(h0.x, h0.y, h0.z).addScaledVector(up, HEAD_LIFT * scale);
         mesh.scale.setScalar(scale);
         mesh.visible = true;
-        // Bite whenever the worm gains money (others), or when told to (your own worm, ahead of contact).
+        // Bite only when the worm actually picks up a pellet: the server shows its money going up.
         if (w.mass > head.lastMass && head.bite < 0) head.bite = 0;
         head.lastMass = w.mass;
         const eat = this.headModel!.clip;

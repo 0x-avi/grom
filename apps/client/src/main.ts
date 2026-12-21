@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CONFIG, radiusFor, type Hole, type Ledger, type NetPellet, type NetWorm } from "@worm/sim";
+import { radiusFor, type Hole, type Ledger, type NetPellet, type NetWorm } from "@worm/sim";
 import { Hud, usd, wormLabel } from "./hud";
 import { Input } from "./input";
 import { Connection, defaultServerUrl } from "./net/connection";
@@ -109,24 +109,6 @@ function sendInput(now: number) {
   }
 }
 
-/** Open the mouth ~0.3 s before your head reaches a pellet (the Eat clip's wind-up). */
-function biteIfFoodAhead(me: NetWorm) {
-  const h = me.segments[0];
-  const r = radiusFor(me.mass);
-  const speed = me.boosting ? CONFIG.boostSpeed : CONFIG.baseSpeed;
-  const reach = r + CONFIG.pelletBaseRadius + r * CONFIG.eatReach + speed * 0.3;
-  const reach2 = reach * reach;
-  for (const p of pellets.values()) {
-    const dx = p.x - h.x;
-    const dy = p.y - h.y;
-    const dz = p.z - h.z;
-    if (dx * dx + dy * dy + dz * dz < reach2 && dx * me.heading.x + dy * me.heading.y + dz * me.heading.z > 0) {
-      wormRenderer.bite(me.id);
-      return;
-    }
-  }
-}
-
 // ---- frame loop ----
 const headVec = new THREE.Vector3();
 let wasAlive = false;
@@ -175,7 +157,6 @@ function frame(now: number) {
   }
   wasAlive = alive;
 
-  if (alive) biteIfFoodAhead(me!);
   wormRenderer.update(worms, time);
   pelletRenderer.update(pellets.values(), time);
   hud.update(me, worms, myId, { bps: conn.bytesPerSec, rtt: conn.rtt }, ledger, dt);
