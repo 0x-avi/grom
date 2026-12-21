@@ -7,7 +7,8 @@
     "test": "pnpm --filter @worm/sim test",
     "typecheck": "pnpm -r typecheck",
     "dev:client": "pnpm --filter @worm/client dev",
-    "dev:server": "pnpm --filter @worm/server dev"
+    "dev:server": "pnpm --filter @worm/server dev",
+    "start": "pnpm --filter @worm/server start"
   },
   "packageManager": "pnpm@10.24.0",
   "engines": {
