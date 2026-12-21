@@ -16,6 +16,12 @@ const SEGMENT_LIFT = 0.915;
 const HEAD_LIFT = 1.08;
 /** The Wind wave runs toward the tail with this delay per piece (seconds). */
 const WIND_DELAY = 0.14;
+/**
+ * The game packs pieces about twice as tightly as the model's 1.07 pitch, hiding most of each
+ * piece's spikes, so Wind (a 0.13-unit sweep) is amplified and given a matching swell to read.
+ */
+const WIND_GAIN = 2.2;
+const SWELL = 0.07;
 /** Hue of the model's own pink, so heads can be shifted to each worm's hue. */
 const BASE_HUE = 0.94;
 
@@ -221,7 +227,11 @@ export class WormRenderer {
       for (let i = segs.length - 1; i >= 1 && n < MAX_SEGMENTS; i--) {
         const seg = segs[i];
         const rr = r * segmentTaper(i, segs.length);
-        const scale = rr / SEGMENT_RADIUS;
+        // Wind phase for this piece: the wave rolls from head to tail.
+        const d = wind ? wind.duration : 2.4;
+        const phase = (((windTime - i * WIND_DELAY) % d) + d) % d;
+        const swell = 1 + SWELL * Math.sin((phase / d) * Math.PI * 2);
+        const scale = (rr / SEGMENT_RADIUS) * swell;
         const up = this.normalAt(seg.x, seg.y, seg.z);
         const ahead = segs[i - 1];
         this.fx.set(ahead.x - seg.x, ahead.y - seg.y, ahead.z - seg.z);
@@ -231,8 +241,8 @@ export class WormRenderer {
         this.m.compose(this.p, this.q, this.s);
         this.body.setMatrixAt(n, this.m);
         if (wind) {
-          const d = wind.duration;
-          wind.sample((((windTime - i * WIND_DELAY) % d) + d) % d, this.weights);
+          wind.sample(phase, this.weights);
+          for (let k = 0; k < this.weights.length; k++) this.weights[k] *= WIND_GAIN;
           this.body.setMorphAt(n, this.morphProbe);
         }
         // Each player's colour, in slight bands; boost makes the body pulse brighter.
