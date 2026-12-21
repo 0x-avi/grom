@@ -19,7 +19,13 @@ export function createStage(container: HTMLElement) {
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x05070b);
+  scene.background = new THREE.Color(0x070618); // until the skybox loads
+  // Skybox: a 2:1 equirectangular space panorama wrapped around everything.
+  new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}skybox.webp`, (tex) => {
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    scene.background = tex;
+  });
 
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 2, 12000);
 
@@ -30,7 +36,6 @@ export function createStage(container: HTMLElement) {
 
   let planet: THREE.Group | null = null;
   scene.add(makeAtmosphere());
-  scene.add(makeStars());
 
   window.addEventListener("resize", () => {
     camera.aspect = window.innerWidth / window.innerHeight;
@@ -149,21 +154,4 @@ function makeAtmosphere(): THREE.Mesh {
     depthWrite: false,
   });
   return new THREE.Mesh(new THREE.SphereGeometry(OUTER_RADIUS * 1.06, 64, 48), mat);
-}
-
-function makeStars(): THREE.Points {
-  const count = 2500;
-  const arr = new Float32Array(count * 3);
-  let s = 1234567;
-  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < count; i++) {
-    const z = rnd() * 2 - 1;
-    const phi = rnd() * Math.PI * 2;
-    const r = Math.sqrt(1 - z * z);
-    const d = OUTER_RADIUS * (5 + rnd() * 3);
-    arr.set([r * Math.cos(phi) * d, z * d, r * Math.sin(phi) * d], i * 3);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(arr, 3));
-  return new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xcfd8ff, size: 2, sizeAttenuation: false }));
 }

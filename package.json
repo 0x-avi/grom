@@ -8,5 +8,9 @@
     "typecheck": "pnpm -r typecheck",
     "dev:client": "pnpm --filter @worm/client dev",
     "dev:server": "pnpm --filter @worm/server dev"
+  },
+  "packageManager": "pnpm@10.24.0",
+  "engines": {
+    "node": ">=20"
   }
 }
