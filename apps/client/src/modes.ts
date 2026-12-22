@@ -13,7 +13,7 @@ const MAINNET_OPEN = import.meta.env.VITE_MAINNET_ENABLED === "1";
 const ABOUT: Record<Mode, string> = {
   demo: "Play against bots with free credits. No wallet needed.",
   devnet: "Play against people with test USDC on Solana devnet. Real wallet, no real money.",
-  mainnet: MAINNET_OPEN ? "Play against people for real USDC." : "Real USDC stakes. Not open yet: try devnet, it works the same way.",
+  mainnet: MAINNET_OPEN ? "Real money: stakes come out of your wallet in real USDC on Solana mainnet." : "Real USDC stakes. Not open yet: try devnet, it works the same way.",
 };
 
 export const urlFor = (mode: Mode) => {
@@ -46,8 +46,16 @@ export class Modes {
       await this.wallet?.disconnect();
       this.render();
     };
+    $("riskOk").onchange = () => {
+      if (this.riskAccepted) this.hud.setNote("");
+    };
     this.render();
     if (this.mode !== "demo") void this.openWallet();
+  }
+
+  /** Mainnet: ticked anew on every visit, before the first stake. */
+  private get riskAccepted() {
+    return this.mode !== "mainnet" || ($("riskOk") as HTMLInputElement).checked;
   }
 
   private tabs() {
@@ -113,6 +121,7 @@ export class Modes {
     for (const b of this.tabs()) b.classList.toggle("sel", b.dataset.mode === mode);
     $("about").textContent = ABOUT[mode];
     const closed = mode === "mainnet" && !MAINNET_OPEN;
+    $("risk").hidden = mode !== "mainnet" || closed;
     const address = this.wallet?.address;
     const needWallet = this.onChain && !address;
     $("walletName").textContent = mode === "demo" ? "Demo wallet" : address ? `${address.slice(0, 4)}…${address.slice(-4)}` : "No wallet";
@@ -120,7 +129,7 @@ export class Modes {
     $("money").style.display = needWallet ? "none" : "block";
     $("connect").style.display = needWallet && !closed ? "grid" : "none";
     this.hud.faucetLabel = mode === "demo" ? "Refill demo credits" : mode === "devnet" ? "Get 20 test USDC and a little SOL" : "";
-    this.hud.playLabel = mode === "demo" ? "Play" : "Stake and play";
+    this.hud.playLabel = mode === "demo" ? "Play" : mode === "mainnet" ? "Stake real USDC" : "Stake and play";
     this.hud.renderLobby();
     if (!needWallet || closed) return;
     const box = $("connect");
@@ -159,6 +168,7 @@ export class Modes {
   /** Stakes from the wallet, then asks the server for the seat. */
   async play(cents: number) {
     if (!this.wallet || this.staking) return;
+    if (!this.riskAccepted) return this.hud.setNote("Read and tick the real-balance notice first.", true);
     if (this.settling) return this.hud.setNote("Your last round is still being settled…");
     if (!this.nonce) return this.hud.setNote("Not connected to the game server yet.", true);
     this.staking = true;

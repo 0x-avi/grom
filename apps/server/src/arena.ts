@@ -13,6 +13,7 @@ import {
   kill,
   ledgerError,
   removeWorm,
+  returnPellets,
   setInput,
   step,
   toggleExit,
@@ -193,7 +194,14 @@ export class Arena {
     toggleExit(this.world, c.id);
   }
 
+  /** Money still lying on the map from before the server restarted goes back out as pellets. */
+  restore(cents: number) {
+    returnPellets(this.world, cents);
+    if (!this.clients.size) this.world.pellets.takeJournal();
+  }
+
   debugKill(c: Client) {
+    if (this.staked) return; // never with staked money
     const w = this.world.worms.get(c.id);
     if (w) kill(this.world, w, "debug");
   }

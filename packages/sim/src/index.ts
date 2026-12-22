@@ -25,6 +25,7 @@ export {
   forgetWorm,
   joinWorld,
   ledgerError,
+  returnPellets,
   splitStake,
   toggleExit,
   kill,

@@ -1,10 +1,18 @@
-# GROM
+<h1 align="center">GROM</h1>
 
-**Play it:** https://playgrom.vercel.app (client on Vercel, game server on Railway, program on Solana devnet).
+<p align="center"><a href="https://playgrom.vercel.app"><img src="docs/lobby.jpg" alt="The GROM lobby: pick a mode and a stake, with the hollow planet turning behind it" width="900"></a></p>
+
+<h3 align="center"><a href="https://playgrom.vercel.app">▶ Play now: playgrom.vercel.app</a></h3>
+
+<p align="center">Demo needs no wallet. Devnet stakes test USDC on Solana.</p>
 
 **Stake. Grow. Cash out alive.** A real-money worm arena on a hollow planet, built for MagicBlock's Solana Blitz. (The program and packages still carry the working name, Hollow.)
 
 You stake to enter. **Half your stake becomes your worm. The other half is scattered as pellets across the whole planet**, so a small stake can still eat its way up. Pellets are money. Hit another worm's body with your head and your money spills where you died. To leave with your money, press **E** and survive **30 seconds** while every player sees you on their radar, glowing gold under a beam of light. Draining the pot is a public, skill-based event.
+
+| A round | Cashed out |
+|---|---|
+| ![A round: your worm on the planet, craters, radar, and other worms cashing out](docs/round.jpg) | ![The victory screen after surviving the 30-second cash-out](docs/victory.jpg) |
 
 
 ## How to run
@@ -22,7 +30,7 @@ Open http://localhost:5173 and pick a mode:
 |---|---|---|
 | **Demo** | $20 of free credits | House bots (and anyone else in the demo) |
 | **Devnet** | Test USDC from your Solana wallet, through the program and MagicBlock's rollup | People only, no bots |
-| **Mainnet** | Real USDC | Built, but switched off. The program isn't deployed there |
+| **Mainnet** | Real USDC, behind a notice you have to tick | Built, but switched off. The program isn't deployed there |
 
 Devnet works with any Wallet Standard wallet (Phantom, Solflare, Backpack), or a throwaway key kept in your browser. A button in the lobby gives you test USDC and a little SOL. You approve one transaction per round, the stake; cash-outs arrive without a popup.
 
@@ -80,22 +88,12 @@ Deployed on Solana devnet, played on MagicBlock's Asia devnet rollup (`devnet-as
 | ER | `settle_join`, `apply_delta`, `mark_dead` | Server-signed balance moves between Player and the Arena pellet pool. A death also sends the Player account back to L1, so you can stake again |
 | ER | `post_tick_hash` | Hash of each tick's inputs and state, for replay and audit |
 | ER | `start_exit` | Signed by the wallet, its session key, or the server relaying your key press |
-| ER → L1 | `complete_exit` | At least 30 s later and still alive → `commit_and_undelegate` the Player |
+| ER → L1 | `complete_exit` | Sent by the game server at least 30 s later, if you're still alive → `commit_and_undelegate` the Player. Anyone else has to wait 24 hours, which is the way out if the server is gone for good |
 | ER → L1 | `void_round` | The server restarted mid-round: what you still held is unlocked without a countdown |
 | L1 | `withdraw`, `withdraw_fees` | Vault → the player's own token account (anyone can send it); treasury → admin |
 | ER | `request_scatter` / `callback_scatter` | MagicBlock VRF seed, drawn on the rollup for every staked round. It decides where your worm spawns and where the scattered half of your stake lands, so the server can't steer it. If the oracle doesn't answer in 4 s the server uses its own randomness and logs it |
 
 In devnet mode the server writes every player's balance to the rollup about every 2 seconds, losses before gains so the pellet pool always covers them. A session key made for the round proves to the server that the browser asking for a seat is the one that staked.
-
-**Status: deployed on devnet.**
-
-| | Address |
-|---|---|
-| Program | [`3ygM5bYYzP4iD9U6PJTWrUTQzKKqGn4vZ9WFyn9KcVTA`](https://explorer.solana.com/address/3ygM5bYYzP4iD9U6PJTWrUTQzKKqGn4vZ9WFyn9KcVTA?cluster=devnet) |
-| Mock USDC mint (6 decimals) | `27TmMatw2pcUcw6iMnahZQA1NaUDth8oChmcg7qyfu17` |
-| Vault PDA | `GPN1jjfSGEGpwPMfUXBLsJ4yN3LWukvXS2XcDELyobKv` |
-| Treasury PDA | `BLnGQyKWPkrW2EvaAeh9me1vedWDJ5qnJQHaqRw6PCpP` |
-| Game server key | `AV6mc1SVfWAqQu7aedX7Yg7UxaEuFmvdBa3wG3YPwKon` |
 
 `pnpm --filter @worm/server devnet` sets the program up; `devnet:server` gives the game server its own key and delegates the arena.
 
@@ -114,5 +112,6 @@ In devnet mode the server writes every player's balance to the rollup about ever
 - Disconnecting counts as death (your money spills).
 - The game server decides balances during a round. The program limits it to moving money between players and the pellet pool.
 - If the server restarts during a staked round, you get back what your worm held, not the half that was scattered.
-- Staked pellets left on an empty map stay in the program's pellet pool; nothing pays them out yet.
+- Staked pellets left on an empty map stay in the program's pellet pool, and go back out on the map when the server restarts. Run only one game server per network, or both will put out the same money.
+- The program hasn't been audited.
 - Demo credits live in server memory and reset when it restarts.

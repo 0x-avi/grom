@@ -121,6 +121,12 @@ function scatter(world: World, amount: number, hue: number): void {
   }
 }
 
+/** Puts money that already exists (left on the map before a server restart) back out as pellets. */
+export function returnPellets(world: World, cents: number): void {
+  world.vault += cents;
+  scatter(world, cents, 0.12);
+}
+
 /** Split a stake (cents) per the rules: any fee first, then half the rest is the worm, half is scattered. */
 export function splitStake(stake: number): { fee: number; worm: number; scatter: number } {
   const s = Math.floor(stake);

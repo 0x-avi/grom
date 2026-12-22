@@ -38,6 +38,8 @@ pub const VAULT_SEED: &[u8] = b"vault";
 pub const TREASURY_SEED: &[u8] = b"treasury";
 pub const ARENA_SEED: &[u8] = b"arena";
 pub const PLAYER_SEED: &[u8] = b"player";
+/// How long after `start_exit` someone other than the game server may complete a cash-out.
+pub const SELF_EXIT_SECONDS: i64 = 24 * 60 * 60;
 
 #[ephemeral]
 #[program]
@@ -233,12 +235,15 @@ pub mod hollow {
     }
 
     /// Survived the countdown: lock the balance and send the Player account back to L1.
+    /// The game server sends this. Anyone else has to wait a day: that way nobody can cash out on-chain
+    /// behind the game's back, but players can still get their money out if the server is gone for good.
     pub fn complete_exit(ctx: Context<CompleteExit>) -> Result<()> {
-        let exit_seconds = ctx.accounts.config.exit_seconds as i64;
+        let by_server = ctx.accounts.payer.key() == ctx.accounts.config.server;
+        let wait = if by_server { ctx.accounts.config.exit_seconds as i64 } else { SELF_EXIT_SECONDS };
         let p = &mut ctx.accounts.player;
         require!(p.status == Status::Exiting as u8, HollowError::NotExiting);
         let now = Clock::get()?.unix_timestamp;
-        require!(now - p.exit_started_at >= exit_seconds, HollowError::TooEarly);
+        require!(now - p.exit_started_at >= wait, HollowError::TooEarly);
         p.status = Status::Withdrawable as u8;
         p.exit(&crate::ID)?;
         commit_and_undelegate_accounts(

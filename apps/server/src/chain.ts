@@ -5,6 +5,7 @@ import {
   UNITS_PER_CENT,
   decodePlayer,
   joinProof,
+  arenaPool,
   arenaSeed,
   uniqueIx,
   type Cluster,
@@ -74,6 +75,12 @@ export class ChainRounds {
     if (!server.equals(this.server.publicKey)) throw new Error(`the program expects server key ${server.toBase58()}`);
     if (!arena?.owner.equals(DELEGATION_PROGRAM)) throw new Error("the arena isn't delegated to the rollup");
     return `server ${this.server.publicKey.toBase58()} · ${(sol / 1e9).toFixed(3)} SOL`;
+  }
+
+  /** Whole cents lying on the map according to the program. */
+  async pool(): Promise<number> {
+    const a = await this.er.getAccountInfo(this.program.arena);
+    return a ? Math.floor(arenaPool(a.data) / UNITS_PER_CENT) : 0;
   }
 
   // ---------- sending ----------

@@ -69,6 +69,10 @@ main { flex: 1 0 auto; display: flex; align-items: center; justify-content: spac
 .heading { display: flex; align-items: center; gap: 15px; font-size: 13px; letter-spacing: .25em; color: #b1cde1; margin-bottom: 14px; }
 .heading::before, .heading::after { content: ""; height: 1px; flex: 1; background: linear-gradient(90deg, transparent, #79d7f485); }
 .heading::after { transform: scaleX(-1); }
+#risk { display: flex; gap: 12px; text-align: left; font-size: 14px; line-height: 1.35; color: var(--muted); border: 1px solid #ff687c88; background: #ff687c14; padding: 10px 14px; margin-bottom: 14px; cursor: pointer; }
+#risk[hidden] { display: none; }
+#risk strong { color: #ff8894; }
+#risk input { accent-color: #ff687c; width: 18px; height: 18px; flex: none; margin: 1px 0 0; }
 #stakes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .start { margin: 13px 0 15px; font-size: clamp(16px, 1.2vw, 21px); color: #c5d7e7; }
 #faucet { display: none; width: 100%; margin-top: 12px; font-size: 17px; height: 46px; }

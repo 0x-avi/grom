@@ -35,10 +35,10 @@ export const CLUSTERS: Record<ClusterName, Cluster> = {
     mint: new PublicKey("27TmMatw2pcUcw6iMnahZQA1NaUDth8oChmcg7qyfu17"),
     currency: "test USDC",
   },
-  /** Not deployed. The server refuses this mode unless it is explicitly switched on. */
+  /** Real money. The server refuses this mode unless it is explicitly switched on (MAINNET_ENABLED=1). */
   mainnet: {
     name: "mainnet",
-    rpc: "https://api.mainnet-beta.solana.com",
+    rpc: "https://solana-rpc.publicnode.com", // Solana's own endpoint refuses requests from websites
     rollup: "https://as.magicblock.app",
     validator: ASIA,
     program: PROGRAM,
@@ -71,6 +71,9 @@ export interface PlayerAccount {
 
 /** The latest VRF seed in the arena account (hex). Layout: 8 discriminator, pool u64, players u32, then 32 bytes. */
 export const arenaSeed = (data: Uint8Array) => Array.from(data.slice(20, 52), (b) => b.toString(16).padStart(2, "0")).join("");
+
+/** Money lying on the map as pellets, in base units (arena account). */
+export const arenaPool = (data: Uint8Array) => Number(new DataView(data.buffer, data.byteOffset).getBigUint64(8, true));
 
 export function decodePlayer(data: Uint8Array): PlayerAccount {
   const v = new DataView(data.buffer, data.byteOffset, data.byteLength);

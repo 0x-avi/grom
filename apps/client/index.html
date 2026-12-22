@@ -87,6 +87,10 @@
           <div id="connect"></div>
           <div id="money">
             <div class="heading caps">Choose your stake</div>
+            <label id="risk" hidden>
+              <input type="checkbox" id="riskOk" />
+              <span><strong>This uses your real balance.</strong> You stake real USDC and can lose all of it. The program is not audited. If the server restarts mid-round, you get back what your worm held, not the half that was scattered. Only play if you are an adult and this is legal where you live.</span>
+            </label>
             <div id="stakes" role="group" aria-label="Choose your stake"></div>
             <p class="start" id="split" aria-live="polite"></p>
             <button id="play" class="panel primary">

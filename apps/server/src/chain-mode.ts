@@ -39,7 +39,13 @@ export class ChainMode implements StakedRounds {
     try {
       const rounds = new ChainRounds(CLUSTERS[name], Keypair.fromSecretKey(Uint8Array.from(JSON.parse(key))));
       console.log(`${name} on: ${await rounds.check()}`);
-      return new ChainMode(name, rounds, opts);
+      const mode = new ChainMode(name, rounds, opts);
+      const left = await rounds.pool();
+      if (left > 0) {
+        mode.lobby.arenas.get(1)!.restore(left);
+        console.log(`${name}: put ${(left / 100).toFixed(2)} left on the map back out as pellets`);
+      }
+      return mode;
     } catch (e) {
       console.error(`${name} stays off: ${reason(e)}`);
       return null;

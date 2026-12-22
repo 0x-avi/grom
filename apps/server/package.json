@@ -9,6 +9,7 @@
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
     "devnet": "tsx scripts/devnet.ts",
+    "mainnet:setup": "tsx scripts/mainnet.ts",
     "devnet:server": "tsx scripts/devnet-server.ts",
     "devnet:round": "tsx scripts/devnet-round.ts"
   },
