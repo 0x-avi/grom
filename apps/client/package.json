@@ -9,8 +9,17 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@solana/spl-token": "~0.4.15",
+    "@solana/wallet-adapter-base": "^0.9.28",
+    "@solana/wallet-standard-wallet-adapter-base": "^1.1.7",
+    "@solana/web3.js": "^1.99.0",
+    "@wallet-standard/app": "^1.1.1",
+    "@worm/chain": "workspace:*",
     "@worm/sim": "workspace:*",
-    "three": "^0.170.0"
+    "bs58": "^6.0.0",
+    "buffer": "^6.0.3",
+    "three": "^0.170.0",
+    "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@types/three": "^0.170.0",

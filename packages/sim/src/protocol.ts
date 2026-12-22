@@ -33,7 +33,22 @@ export type ClientMessage =
   | { t: "exit" }
   | { t: "ping"; c: number }
   | { t: "faucet" }
+  // On-chain modes: which wallet is here, and "I've staked, seat me" (proof: see joinProof in @worm/chain).
+  | { t: "wallet"; wallet: string }
+  | { t: "staked"; wallet: string; proof: string }
   | { t: "kill" };
+
+/** On-chain modes only: sent as JSON text, everything else from the server is binary. */
+export type ChainNotice =
+  /** Sign this with your session key to take the seat you staked for. */
+  | { t: "nonce"; nonce: string }
+  /** Progress, for the lobby. */
+  | { t: "note"; text: string }
+  | { t: "error"; text: string }
+  /** Money sent to your wallet on Solana. */
+  | { t: "paid"; cents: number; signature: string; refund: boolean }
+  /** Your wallet's balance changed or your last round is settled: you can stake again. */
+  | { t: "ready" };
 
 // ---------- decoded server → client shapes ----------
 

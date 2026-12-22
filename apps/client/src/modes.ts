@@ -1,0 +1,215 @@
+import type { ChainNotice } from "@worm/sim";
+import type { Hud } from "./hud";
+import { defaultServerUrl, type Connection } from "./net/connection";
+import type { ChainWallet } from "./wallet";
+
+export type Mode = "demo" | "devnet" | "mainnet";
+
+const $ = (id: string) => document.getElementById(id)!;
+const MODE_KEY = "hollow-mode";
+/** Real money. Stays off until the program is deployed there and this is set on purpose. */
+const MAINNET_OPEN = import.meta.env.VITE_MAINNET_ENABLED === "1";
+
+const ABOUT: Record<Mode, string> = {
+  demo: "Play against bots with free credits. No wallet needed.",
+  devnet: "Play against people with test USDC on Solana devnet. Real wallet, no real money.",
+  mainnet: MAINNET_OPEN ? "Play against people for real USDC." : "Real USDC stakes. Not open yet: try devnet, it works the same way.",
+};
+
+export const urlFor = (mode: Mode) => {
+  const u = new URL(defaultServerUrl());
+  u.searchParams.set("mode", mode);
+  return u.toString();
+};
+
+export function savedMode(): Mode {
+  const m = localStorage.getItem(MODE_KEY);
+  return m === "devnet" || (m === "mainnet" && MAINNET_OPEN) ? m : "demo";
+}
+
+/** The lobby's mode picker, and everything about staking from a real wallet. */
+export class Modes {
+  mode: Mode = savedMode();
+  private wallet: ChainWallet | null = null;
+  private explain: (e: unknown) => string = String;
+  private nonce = "";
+  private staking = false;
+  /** The server is still settling this wallet's last round. */
+  private settling = false;
+
+  constructor(
+    private readonly hud: Hud,
+    private readonly conn: Connection,
+  ) {
+    for (const b of this.tabs()) b.onclick = () => this.choose(b.dataset.mode as Mode);
+    $("disconnect").onclick = async () => {
+      await this.wallet?.disconnect();
+      this.render();
+    };
+    this.render();
+    if (this.mode !== "demo") void this.openWallet();
+  }
+
+  private tabs() {
+    return Array.from($("modes").querySelectorAll("button"));
+  }
+
+  get onChain() {
+    return this.mode !== "demo";
+  }
+
+  choose(mode: Mode) {
+    if (mode === this.mode || this.staking) return;
+    this.mode = mode;
+    localStorage.setItem(MODE_KEY, mode);
+    this.nonce = "";
+    this.wallet = null;
+    this.settling = false;
+    this.hud.setNote("");
+    this.hud.setCredits(0);
+    this.render();
+    if (mode === "mainnet" && !MAINNET_OPEN) return; // nothing to connect to; keep the current view behind the menu
+    this.conn.open(urlFor(mode));
+    if (mode !== "demo") void this.openWallet();
+  }
+
+  private async openWallet() {
+    const mode = this.mode as "devnet" | "mainnet";
+    const { ChainWallet, explainError } = await import("./wallet");
+    if (this.mode !== mode) return;
+    this.explain = explainError;
+    const w = (this.wallet = new ChainWallet(mode));
+    w.onChoices(() => this.render());
+    this.render();
+    if (await w.reconnect()) this.connected();
+  }
+
+  private connected() {
+    this.announce();
+    this.render();
+    void this.refresh();
+  }
+
+  /** Tells the server who we are, so it can return money from a round that was cut short. */
+  private announce() {
+    if (this.wallet?.address && this.nonce) this.conn.send({ t: "wallet", wallet: this.wallet.address });
+  }
+
+  async refresh() {
+    const w = this.wallet;
+    if (!w?.address) return;
+    try {
+      const { cents } = await w.balance();
+      if (w === this.wallet) this.hud.setCredits(cents);
+    } catch {
+      this.hud.setNote("Couldn't read your balance from Solana. Retrying…");
+      setTimeout(() => void this.refresh(), 4000);
+    }
+  }
+
+  private render() {
+    const mode = this.mode;
+    for (const b of this.tabs()) b.classList.toggle("sel", b.dataset.mode === mode);
+    $("about").textContent = ABOUT[mode];
+    const closed = mode === "mainnet" && !MAINNET_OPEN;
+    const address = this.wallet?.address;
+    const needWallet = this.onChain && !address;
+    $("walletName").textContent = mode === "demo" ? "demo credits" : address ? `${address.slice(0, 4)}…${address.slice(-4)}` : "";
+    $("disconnect").style.display = address ? "inline" : "none";
+    $("money").style.display = needWallet ? "none" : "block";
+    $("connect").style.display = needWallet && !closed ? "grid" : "none";
+    this.hud.faucetLabel = mode === "demo" ? "Refill demo credits" : mode === "devnet" ? "Get 20 test USDC and fee money" : "";
+    this.hud.playLabel = mode === "demo" ? "Play" : "Stake and play";
+    this.hud.renderLobby();
+    if (!needWallet || closed) return;
+    const box = $("connect");
+    box.replaceChildren();
+    const choices = this.wallet?.choices() ?? [];
+    if (!this.wallet) box.textContent = "Loading wallets…";
+    else if (!choices.some((c) => c.icon)) {
+      const p = document.createElement("div");
+      p.className = "dim";
+      p.textContent = "No Solana wallet found in this browser (Phantom, Solflare and Backpack all work).";
+      box.append(p);
+    }
+    for (const c of choices) {
+      const b = document.createElement("button");
+      if (c.icon) {
+        const i = document.createElement("img");
+        i.src = c.icon;
+        i.alt = "";
+        b.append(i);
+      }
+      b.append(c.icon ? `Connect ${c.name}` : c.name);
+      b.onclick = async () => {
+        try {
+          this.hud.setNote("");
+          await this.wallet!.connect(c.id);
+          this.connected();
+        } catch (e) {
+          this.hud.setNote(this.explain(e), true);
+        }
+      };
+      box.append(b);
+    }
+  }
+
+  /** Stakes from the wallet, then asks the server for the seat. */
+  async play(cents: number) {
+    if (!this.wallet || this.staking) return;
+    if (this.settling) return this.hud.setNote("Your last round is still being settled…");
+    if (!this.nonce) return this.hud.setNote("Not connected to the game server yet.", true);
+    this.staking = true;
+    this.hud.setBusy(true);
+    try {
+      await this.wallet.stake(cents, (s) => this.hud.setNote(s));
+      this.hud.setNote("Taking your seat…");
+      this.conn.send({ t: "staked", wallet: this.wallet.address!, proof: this.wallet.proof(this.nonce) });
+    } catch (e) {
+      this.hud.setNote(this.explain(e), true);
+      this.done();
+    }
+  }
+
+  private done() {
+    this.staking = false;
+    this.hud.setBusy(false);
+  }
+
+  /** The round is on. */
+  seated() {
+    this.hud.setNote("");
+    this.done();
+  }
+
+  roundOver() {
+    if (this.onChain) this.settling = true;
+  }
+
+  onNotice(m: ChainNotice) {
+    switch (m.t) {
+      case "nonce":
+        // A new connection: any stake that was on its way in is returned by the server.
+        this.nonce = m.nonce;
+        this.done();
+        this.settling = false;
+        this.announce();
+        break;
+      case "note":
+        this.hud.setNote(m.text);
+        break;
+      case "error":
+        this.done();
+        this.hud.setNote(m.text[0].toUpperCase() + m.text.slice(1), true);
+        void this.refresh();
+        break;
+      case "paid":
+        this.hud.setPaid(m.cents, m.signature, m.refund, this.mode === "devnet");
+        break;
+      case "ready":
+        this.settling = false;
+        void this.refresh().then(() => this.hud.clearProgress());
+        break;
+    }
+  }
+}

@@ -68,6 +68,12 @@ pub mod hollow {
         Ok(())
     }
 
+    /// Change the game server's key. Admin only, so the server never needs the admin key.
+    pub fn set_server(ctx: Context<SetServer>, server: Pubkey) -> Result<()> {
+        ctx.accounts.config.server = server;
+        Ok(())
+    }
+
     pub fn init_arena(ctx: Context<InitArena>) -> Result<()> {
         let a = &mut ctx.accounts.arena;
         a.pellet_pool = 0;
@@ -88,7 +94,11 @@ pub mod hollow {
         let c = &ctx.accounts.config;
         require!(stake >= c.min_stake, HollowError::StakeTooSmall);
         let p = &ctx.accounts.player;
-        require!(p.status == Status::None as u8 || p.status == Status::Done as u8, HollowError::AlreadyPlaying);
+        // (A dead player's account is back on L1 too: they can stake again.)
+        require!(
+            p.status == Status::None as u8 || p.status == Status::Done as u8 || p.status == Status::Dead as u8,
+            HollowError::AlreadyPlaying
+        );
 
         let (fee, worm, scatter) = split_stake(stake, c.fee_bps, c.worm_share_bps);
         let decimals = ctx.accounts.mint.decimals;
@@ -115,12 +125,13 @@ pub mod hollow {
     }
 
     /// Hand the Player account to the Ephemeral Rollup for the round.
+    /// The first remaining account, if given, picks the rollup validator (region).
     pub fn delegate_player(ctx: Context<DelegatePlayer>) -> Result<()> {
         let wallet = ctx.accounts.wallet.key();
         ctx.accounts.delegate_player(
             &ctx.accounts.wallet,
             &[PLAYER_SEED, wallet.as_ref()],
-            DelegateConfig { commit_frequency_ms: 30_000, validator: None },
+            DelegateConfig { commit_frequency_ms: 30_000, validator: ctx.remaining_accounts.first().map(|a| a.key()) },
         )?;
         Ok(())
     }
@@ -130,7 +141,7 @@ pub mod hollow {
         ctx.accounts.delegate_arena(
             &ctx.accounts.admin,
             &[ARENA_SEED],
-            DelegateConfig { commit_frequency_ms: 30_000, validator: None },
+            DelegateConfig { commit_frequency_ms: 30_000, validator: ctx.remaining_accounts.first().map(|a| a.key()) },
         )?;
         Ok(())
     }
@@ -167,8 +178,9 @@ pub mod hollow {
         Ok(())
     }
 
-    /// Head hit a body: everything the player held spills into the pool around the corpse.
-    pub fn mark_dead(ctx: Context<ServerPlayerArena>, killer: Pubkey) -> Result<()> {
+    /// Head hit a body: everything the player held spills into the pool around the corpse,
+    /// and their (now empty) account goes back to L1 so they can play again.
+    pub fn mark_dead(ctx: Context<MarkDead>, killer: Pubkey) -> Result<()> {
         let p = &mut ctx.accounts.player;
         require!(p.status == Status::Alive as u8 || p.status == Status::Exiting as u8, HollowError::NotAlive);
         let a = &mut ctx.accounts.arena;
@@ -179,6 +191,14 @@ pub mod hollow {
         p.status = Status::Dead as u8;
         a.players = a.players.saturating_sub(1);
         emit!(Died { wallet: p.wallet, killer, spilled });
+        p.exit(&crate::ID)?;
+        commit_and_undelegate_accounts(
+            &ctx.accounts.server,
+            vec![&ctx.accounts.player.to_account_info()],
+            &ctx.accounts.magic_context,
+            &ctx.accounts.magic_program,
+            None,
+        )?;
         Ok(())
     }
 
@@ -193,11 +213,11 @@ pub mod hollow {
 
     // ───────────────────────────── ER: cash-out ─────────────────────────────
 
-    /// Press E. Signed by the wallet or its session key (no popup mid-game).
+    /// Press E. Signed by the wallet, its session key, or the game server relaying the key press.
     pub fn start_exit(ctx: Context<StartExit>) -> Result<()> {
         let p = &mut ctx.accounts.player;
         let s = ctx.accounts.signer.key();
-        require!(s == p.wallet || s == p.session_key, HollowError::Unauthorized);
+        require!(s == p.wallet || s == p.session_key || s == ctx.accounts.config.server, HollowError::Unauthorized);
         require!(p.status == Status::Alive as u8, HollowError::NotAlive);
         p.status = Status::Exiting as u8;
         p.exit_started_at = Clock::get()?.unix_timestamp;
@@ -224,7 +244,27 @@ pub mod hollow {
         Ok(())
     }
 
-    /// Back on L1: pay the locked balance out of the vault and reset the player.
+    /// The round can't go on (the game server restarted): unlock what the player still holds, no countdown.
+    /// Works whether or not the scatter share had reached the map yet.
+    pub fn void_round(ctx: Context<VoidRound>) -> Result<()> {
+        let p = &mut ctx.accounts.player;
+        require!(p.status == Status::Alive as u8 || p.status == Status::Exiting as u8, HollowError::NotAlive);
+        p.balance = p.balance.checked_add(p.pending_scatter).ok_or(HollowError::Overflow)?;
+        p.pending_scatter = 0;
+        p.status = Status::Withdrawable as u8;
+        p.exit(&crate::ID)?;
+        commit_and_undelegate_accounts(
+            &ctx.accounts.server,
+            vec![&ctx.accounts.player.to_account_info()],
+            &ctx.accounts.magic_context,
+            &ctx.accounts.magic_program,
+            None,
+        )?;
+        Ok(())
+    }
+
+    /// Back on L1: pay the locked balance out of the vault to the player's own token account.
+    /// Anyone may send this (the game server does), so cashing out needs no wallet popup.
     pub fn withdraw(ctx: Context<Withdraw>) -> Result<()> {
         let p = &ctx.accounts.player;
         require!(p.status == Status::Withdrawable as u8, HollowError::NotWithdrawable);
@@ -456,6 +496,38 @@ pub struct ServerPlayerArena<'info> {
     pub arena: Account<'info, Arena>,
 }
 
+#[commit]
+#[derive(Accounts)]
+pub struct MarkDead<'info> {
+    #[account(mut, address = config.server @ HollowError::Unauthorized)]
+    pub server: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, Config>,
+    #[account(mut, seeds = [PLAYER_SEED, player.wallet.as_ref()], bump = player.bump)]
+    pub player: Account<'info, Player>,
+    #[account(mut, seeds = [ARENA_SEED], bump = arena.bump)]
+    pub arena: Account<'info, Arena>,
+}
+
+#[commit]
+#[derive(Accounts)]
+pub struct VoidRound<'info> {
+    #[account(mut, address = config.server @ HollowError::Unauthorized)]
+    pub server: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, Config>,
+    #[account(mut, seeds = [PLAYER_SEED, player.wallet.as_ref()], bump = player.bump)]
+    pub player: Account<'info, Player>,
+}
+
+#[derive(Accounts)]
+pub struct SetServer<'info> {
+    #[account(address = config.admin @ HollowError::Unauthorized)]
+    pub admin: Signer<'info>,
+    #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, Config>,
+}
+
 #[derive(Accounts)]
 pub struct ServerArena<'info> {
     #[account(address = config.server @ HollowError::Unauthorized)]
@@ -469,6 +541,8 @@ pub struct ServerArena<'info> {
 #[derive(Accounts)]
 pub struct StartExit<'info> {
     pub signer: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, Config>,
     #[account(mut, seeds = [PLAYER_SEED, player.wallet.as_ref()], bump = player.bump)]
     pub player: Account<'info, Player>,
 }
@@ -486,14 +560,12 @@ pub struct CompleteExit<'info> {
 
 #[derive(Accounts)]
 pub struct Withdraw<'info> {
-    #[account(mut)]
-    pub wallet: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = mint)]
     pub config: Account<'info, Config>,
-    #[account(mut, seeds = [PLAYER_SEED, wallet.key().as_ref()], bump = player.bump, has_one = wallet)]
+    #[account(mut, seeds = [PLAYER_SEED, player.wallet.as_ref()], bump = player.bump)]
     pub player: Account<'info, Player>,
     pub mint: InterfaceAccount<'info, Mint>,
-    #[account(mut, token::mint = mint, token::authority = wallet)]
+    #[account(mut, token::mint = mint, token::authority = player.wallet)]
     pub user_token: InterfaceAccount<'info, TokenAccount>,
     #[account(mut, seeds = [VAULT_SEED], bump)]
     pub vault: InterfaceAccount<'info, TokenAccount>,

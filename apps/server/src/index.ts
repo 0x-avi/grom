@@ -1,7 +1,9 @@
 import { WebSocketServer } from "ws";
 import { CONFIG, encodePong, type ClientMessage } from "@worm/sim";
-import { Arena } from "./arena";
-import { MemoryLedger, type LedgerBackend } from "./ledger";
+import type { ClusterName } from "@worm/chain";
+import { Lobby } from "./lobby";
+import { ChainMode } from "./chain-mode";
+import { MemoryLedger } from "./ledger";
 
 const PORT = Number(process.env.PORT ?? 8080);
 const DEBUG_KEYS = process.env.DEBUG_KEYS !== "0";
@@ -16,51 +18,38 @@ const MAX_ARENAS = Number(process.env.MAX_ARENAS ?? 8);
 const ARENA_IDLE_MS = Number(process.env.ARENA_IDLE_MS ?? 60_000);
 /** WebSocket close code "try again later": every arena is full. The client says so and retries. */
 const CLOSE_FULL = 1013;
+/** The mode asked for isn't switched on here. */
+const CLOSE_MODE_OFF = 4004;
 
-/**
- * Where money lives between rounds, shared by all arenas. Iteration 3: in memory (fake credits).
- * The on-chain version (programs/worm) implements the same calls against Solana + the ER.
- */
-const ledger: LedgerBackend = new MemoryLedger(CONFIG.startCredits);
+const common = { seed: SEED, capacity: ARENA_CAPACITY, maxArenas: MAX_ARENAS, idleMs: ARENA_IDLE_MS };
 
-const arenas = new Map<number, Arena>();
+/** Demo: fake credits kept in memory, and house bots to play against. Never mixed with staked arenas. */
+const demo = new Lobby({ ...common, name: "demo", botCount: BOT_COUNT, botPotCap: BOT_POT_CAP }, new MemoryLedger(CONFIG.startCredits));
 
-function openArena(): Arena {
-  let n = 1;
-  while (arenas.has(n)) n++;
-  const arena = new Arena(n, ledger, { seed: (SEED + n * 7919) | 0, capacity: ARENA_CAPACITY, botCount: BOT_COUNT, botPotCap: BOT_POT_CAP });
-  arenas.set(n, arena);
-  console.log(`arena ${n} opened (${arenas.size} open)`);
-  return arena;
-}
-openArena();
+/** Staked modes: people only, money in the Solana program. Each is on only when its server key is set. */
+const chainModes = new Map((await Promise.all([ChainMode.open("devnet", common), ChainMode.open("mainnet", common)])).flatMap((m) => (m ? [[m.name, m] as const] : [])));
 
-/** The busiest arena with a free seat, so people end up together; a new one if all are full. */
-function findSeat(): Arena | null {
-  let best: Arena | null = null;
-  for (const a of arenas.values()) if (!a.full && (!best || a.clients.size > best.clients.size)) best = a;
-  return best ?? (arenas.size < MAX_ARENAS ? openArena() : null);
-}
-
-function closeIdleArenas() {
-  for (const [n, a] of arenas) {
-    if (n === 1 || a.emptySince === null || Date.now() - a.emptySince < ARENA_IDLE_MS) continue;
-    // Nobody is in it, so whatever is left on the map belongs to the house.
-    arenas.delete(n);
-    console.log(`arena ${n} closed (${arenas.size} open) · ${a.status()}`);
-  }
-}
+const lobbies = () => [demo, ...[...chainModes.values()].map((m) => m.lobby)];
 
 const wss = new WebSocketServer({ port: PORT });
 
-wss.on("connection", (ws) => {
-  const arena = findSeat();
+wss.on("connection", (ws, req) => {
+  const mode = new URL(req.url ?? "/", "ws://x").searchParams.get("mode") ?? "demo";
+  const chain = chainModes.get(mode as ClusterName);
+  if (mode !== "demo" && !chain) {
+    ws.close(CLOSE_MODE_OFF, "this mode isn't open");
+    return;
+  }
+  const lobby = chain?.lobby ?? demo;
+  const arena = lobby.findSeat();
   if (!arena) {
     ws.close(CLOSE_FULL, "all arenas are full");
     return;
   }
   const client = arena.connect(ws);
-  console.log(`arena ${arena.number}: player ${client.id} connected (${arena.clients.size}/${ARENA_CAPACITY})`);
+  const ip = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0].trim();
+  const session = chain?.greet(arena, client, ip);
+  console.log(`${mode} arena ${arena.number}: player ${client.id} connected (${arena.clients.size}/${ARENA_CAPACITY})`);
 
   ws.on("message", (data, isBinary) => {
     if (isBinary) return;
@@ -89,10 +78,14 @@ wss.on("connection", (ws) => {
         arena.toggleExit(client);
         break;
       case "faucet":
-        if (client.token && ledger.faucet) {
-          ledger.faucet(client.token);
-          arena.sendAccount(client);
-        }
+        if (session) session.faucet();
+        else arena.demoRefill(client);
+        break;
+      case "wallet":
+        session?.wallet(String(msg.wallet));
+        break;
+      case "staked":
+        session?.staked(String(msg.wallet), String(msg.proof));
         break;
       case "ping":
         ws.send(encodePong(Number(msg.c)));
@@ -105,7 +98,7 @@ wss.on("connection", (ws) => {
 
   ws.on("close", () => {
     arena.disconnect(client);
-    console.log(`arena ${arena.number}: player ${client.id} left (${arena.clients.size}/${ARENA_CAPACITY})`);
+    console.log(`${mode} arena ${arena.number}: player ${client.id} left (${arena.clients.size}/${ARENA_CAPACITY})`);
   });
 });
 
@@ -120,7 +113,8 @@ function loop() {
   let n = 0;
   while (now >= nextAt && n < 5) {
     const t0 = performance.now();
-    for (const a of arenas.values()) a.tick();
+    for (const l of lobbies()) l.tick();
+    for (const m of chainModes.values()) m.sync();
     busyMs += performance.now() - t0;
     ticks++;
     nextAt += TICK_MS;
@@ -128,9 +122,9 @@ function loop() {
   }
   if (now - nextAt > TICK_MS * 5) nextAt = now; // fell far behind: skip ahead
   if (now - lastLog > 10_000) {
-    closeIdleArenas();
-    console.log(`${(ticks / ((now - lastLog) / 1000)).toFixed(1)} Hz · ${(busyMs / Math.max(1, ticks)).toFixed(2)} ms/tick · ${arenas.size} arenas`);
-    for (const a of arenas.values()) console.log(`  ${a.status()}`);
+    for (const l of lobbies()) l.closeIdle();
+    console.log(`${(ticks / ((now - lastLog) / 1000)).toFixed(1)} Hz · ${(busyMs / Math.max(1, ticks)).toFixed(2)} ms/tick · ${lobbies().reduce((n, l) => n + l.arenas.size, 0)} arenas`);
+    for (const l of lobbies()) for (const a of l.arenas.values()) console.log(`  ${l.name} ${a.status()}`);
     lastLog = now;
     ticks = 0;
     busyMs = 0;
@@ -139,4 +133,4 @@ function loop() {
 }
 loop();
 
-console.log(`worm server on ws://localhost:${PORT} · ${CONFIG.tickRate} Hz · ${ARENA_CAPACITY} people per arena, up to ${MAX_ARENAS} arenas · ${BOT_COUNT} bots each · ledger: ${ledger.name}`);
+console.log(`worm server on ws://localhost:${PORT} · ${CONFIG.tickRate} Hz · ${ARENA_CAPACITY} people per arena, up to ${MAX_ARENAS} arenas · ${BOT_COUNT} bots each · modes: ${["demo", ...chainModes.keys()].join(", ")}`);

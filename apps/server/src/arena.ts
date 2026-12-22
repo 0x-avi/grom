@@ -34,6 +34,16 @@ export interface Client {
   ws: WebSocket;
   token: string | null;
   inRound: boolean;
+  /** On-chain modes: the Solana wallet that staked. */
+  wallet: string | null;
+}
+
+/** Told about everything that changes a staked player's money, so it can be mirrored on-chain. */
+export interface StakedRounds {
+  sync(live: () => { wallet: string; cents: number }[]): void;
+  exitStarted(c: Client): void;
+  died(c: Client, cents: number, killer: Client | null): void;
+  cashedOut(c: Client, cents: number): void;
 }
 
 export interface ArenaOptions {
@@ -62,8 +72,10 @@ export class Arena {
 
   constructor(
     readonly number: number,
-    private readonly ledger: LedgerBackend,
+    /** Demo credits, or null when the money is on-chain. */
+    private readonly ledger: LedgerBackend | null,
     private readonly opts: ArenaOptions,
+    private readonly staked: StakedRounds | null = null,
   ) {
     this.world = createWorld(opts.seed);
     this.rng = createRng(opts.seed ^ 12345);
@@ -91,7 +103,7 @@ export class Arena {
   }
 
   connect(ws: WebSocket): Client {
-    const client: Client = { id: this.takeId(), ws, token: null, inRound: false };
+    const client: Client = { id: this.takeId(), ws, token: null, inRound: false, wallet: null };
     this.clients.set(client.id, client);
     this.emptySince = null;
     ws.send(encodeInit(client.id, this.world.tick, this.world.holes, [...this.world.pellets.all()], this.number));
@@ -100,24 +112,42 @@ export class Arena {
 
   /** Leaving without cashing out = death: your money spills (rule Q5 default). */
   disconnect(c: Client) {
+    const w = this.world.worms.get(c.id);
+    const cents = w?.alive ? w.mass : 0;
     this.clients.delete(c.id);
     removeWorm(this.world, c.id);
+    if (c.inRound) this.staked?.died(c, cents, null);
+    c.inRound = false;
     if (this.clients.size === 0) this.emptySince = Date.now();
   }
 
   sendAccount(c: Client) {
-    if (c.token && c.ws.readyState === c.ws.OPEN) c.ws.send(encodeAccount(this.ledger.credits(c.token), c.inRound));
+    if (c.ws.readyState !== c.ws.OPEN) return;
+    if (!this.ledger) c.ws.send(encodeAccount(0, c.inRound)); // the client reads its own wallet
+    else if (c.token) c.ws.send(encodeAccount(this.ledger.credits(c.token), c.inRound));
   }
 
   join(c: Client, rawStake: number) {
-    if (!c.token || this.world.worms.get(c.id)?.alive) return;
+    if (!this.ledger || !c.token || this.world.worms.get(c.id)?.alive) return;
     const stake = Math.floor(Number(rawStake));
     if (!CONFIG.stakeOptions.includes(stake)) return;
     if (!this.ledger.debit(c.token, stake)) return;
+    this.enter(c, stake);
+  }
+
+  /** Puts a player whose stake is already paid on the map. */
+  enter(c: Client, stake: number) {
     joinWorld(this.world, c.id, stake);
     c.inRound = true;
     this.sendAccount(c);
     console.log(`arena ${this.number}: player ${c.id} joined with ${(stake / 100).toFixed(2)}`);
+  }
+
+  /** Demo only: refill an empty wallet. */
+  demoRefill(c: Client) {
+    if (!c.token || !this.ledger?.faucet) return;
+    this.ledger.faucet(c.token);
+    this.sendAccount(c);
   }
 
   input(c: Client, input: WormInput) {
@@ -173,7 +203,10 @@ export class Arena {
       if (ev.type === "death" || ev.type === "exit") {
         const c = this.clients.get(ev.wormId);
         if (c) {
-          if (ev.type === "exit" && c.token) this.ledger.credit(c.token, ev.payout);
+          if (ev.type === "exit") {
+            if (c.token) this.ledger?.credit(c.token, ev.payout);
+            this.staked?.cashedOut(c, ev.payout);
+          } else this.staked?.died(c, ev.mass, (ev.killerId && this.clients.get(ev.killerId)) || null);
           c.inRound = false;
           roundOver.push(c);
         }
@@ -181,6 +214,10 @@ export class Arena {
     }
     for (const e of exits)
       console.log(`arena ${this.number}: ${e.wormId < FIRST_PLAYER_ID ? "bot" : "player"} ${e.wormId} cashed out ${(e.payout / 100).toFixed(2)}`);
+
+    if (this.staked) {
+      for (const c of this.clients.values()) if (c.inRound && (world.worms.get(c.id)?.exitStartTick ?? -1) >= 0) this.staked.exitStarted(c);
+    }
 
     const { added, removed } = world.pellets.takeJournal();
     if (this.clients.size) {
@@ -197,6 +234,16 @@ export class Arena {
     for (const c of roundOver) this.sendAccount(c);
     // Players who died or cashed out drop off the worm list once everyone has been told.
     for (const ev of events) if (ev.type === "death" || ev.type === "exit") if (!this.botIds.has(ev.wormId)) forgetWorm(world, ev.wormId);
+  }
+
+  /** Staked players on the map and what each is worth right now. */
+  liveMoney(): { wallet: string; cents: number }[] {
+    const out = [];
+    for (const c of this.clients.values()) {
+      const w = this.world.worms.get(c.id);
+      if (c.inRound && c.wallet && w?.alive) out.push({ wallet: c.wallet, cents: w.mass });
+    }
+    return out;
   }
 
   status(): string {

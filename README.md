@@ -12,10 +12,20 @@ You stake to enter. **Half your stake becomes your worm. The other half is scatt
 ```bash
 pnpm install
 pnpm dev          # game server on :8080 (30 Hz, 10 house bots) + client on :5173
-pnpm test         # 34 tests: physics, collisions, protocol, money ledger (+ cargo test in programs/hollow)
+pnpm test         # 42 tests: physics, craters, collisions, protocol, money ledger (+ cargo test in programs/hollow)
 ```
 
-Open http://localhost:5173, pick a stake from the demo wallet ($20 of demo credits), and press Play.
+Open http://localhost:5173 and pick a mode:
+
+| Mode | Money | Who you play |
+|---|---|---|
+| **Demo** | $20 of free credits | House bots (and anyone else in the demo) |
+| **Devnet** | Test USDC from your Solana wallet, through the program and MagicBlock's rollup | People only, no bots |
+| **Mainnet** | Real USDC | Built, but switched off. The program isn't deployed there |
+
+Devnet works with any Wallet Standard wallet (Phantom, Solflare, Backpack), or a throwaway key kept in your browser. A button in the lobby gives you test USDC and a little SOL. You approve one transaction per round, the stake; cash-outs arrive without a popup.
+
+To run devnet mode on your own server, start it with the program's server key: `pnpm --filter @worm/server dev:devnet` (reads `~/.config/solana/hollow-server-devnet.json`), or set `DEVNET_SERVER_KEY` to the key's JSON array. Without a key the mode stays closed.
 
 | Key | Action |
 |---|---|
@@ -26,7 +36,7 @@ Open http://localhost:5173, pick a stake from the demo wallet ($20 of demo credi
 
 ## What makes it different
 
-- **Hollow planet.** You crawl on the outside of a sphere, or on the inside. Eight randomly placed holes connect the two surfaces. Dive through one to escape a chase; the camera flips over the edge with you.
+- **Hollow planet.** You crawl on the outside of a sphere, or on the inside. 34 craters connect the two. The whole planet is one smooth surface, so worms roll over the lip, down the wall and out the other side, steering all the way. Your head is shielded while you cross (up to 4 s) and for 1.5 s after, once every 10 s.
 - **The 50/50 seed split.** Half of each stake is scattered across the whole map, so newcomers aren't just food for whales.
 - **Public cash-outs.** Leaving takes 30 s under a spotlight: a gold beam, a radar marker, and a ⏏ timer on the leaderboard. Hunting exiting worms is the endgame.
 - **Boost costs money,** dropped as pellets you can't re-eat for 3 s.
@@ -38,9 +48,10 @@ Open http://localhost:5173, pick a stake from the demo wallet ($20 of demo credi
 apps/client      Vite + TypeScript + Three.js. Snapshot interpolation for others,
                  client-side prediction for your own worm, globe radar, lobby/wallet UI.
 apps/server      Node + ws. Authoritative 30 Hz simulation, binary snapshots with
-                 per-player interest culling, house bots, LedgerBackend (memory now, chain next).
+                 per-player interest culling, separate arenas per mode, on-chain rounds (chain.ts).
 packages/sim     Deterministic shared rules (seeded RNG, no Math.random): sphere geodesics,
                  trail-following bodies, spatial hashes, collisions, the money ledger.
+packages/chain   The program's addresses, accounts and instructions, shared by browser and server.
 programs/hollow  Anchor 1.2 + MagicBlock ephemeral-rollups-sdk 0.20 + VRF.
 ```
 
@@ -53,14 +64,15 @@ programs/hollow  Anchor 1.2 + MagicBlock ephemeral-rollups-sdk 0.20 + VRF.
 | L1 | `init_config`, `init_arena` | Mint, fee (1%), worm share (50%), exit time (30 s), server key; vault and treasury PDAs |
 | L1 | `join(stake, session_key)` | Fee → treasury; the rest → vault. Player gets `balance` = 50% and `pending_scatter` = 50% |
 | L1 → ER | `delegate_player`, `delegate_arena` | Player and Arena accounts move to the Ephemeral Rollup for gasless, millisecond updates. **The vault is never delegated** |
-| ER | `settle_join`, `apply_delta`, `mark_dead` | Server-signed balance moves between Player and the Arena pellet pool, with a conservation check in each |
+| ER | `settle_join`, `apply_delta`, `mark_dead` | Server-signed balance moves between Player and the Arena pellet pool. A death also sends the Player account back to L1, so you can stake again |
 | ER | `post_tick_hash` | Hash of each tick's inputs and state, for replay and audit |
-| ER | `start_exit` | Signed by the wallet **or its session key**, so there's no wallet popup mid-game |
+| ER | `start_exit` | Signed by the wallet, its session key, or the server relaying your key press |
 | ER → L1 | `complete_exit` | At least 30 s later and still alive → `commit_and_undelegate` the Player |
-| L1 | `withdraw`, `withdraw_fees` | Vault → player; treasury → admin |
+| ER → L1 | `void_round` | The server restarted mid-round: what you still held is unlocked without a countdown |
+| L1 | `withdraw`, `withdraw_fees` | Vault → the player's own token account (anyone can send it); treasury → admin |
 | ER | `request_scatter` / `callback_scatter` | MagicBlock VRF seed for the map-wide scatter, so placement is verifiable |
 
-The server calls one interface, `LedgerBackend` (`debit` on join, `credit` on cash-out), in [apps/server/src/ledger.ts](apps/server/src/ledger.ts). Today that's `MemoryLedger`; the chain version maps those calls onto the instructions above.
+In devnet mode the server writes every player's balance to the rollup about every 2 seconds, losses before gains so the pellet pool always covers them. A session key made for the round proves to the server that the browser asking for a seat is the one that staked.
 
 **Status: deployed on devnet.**
 
@@ -70,10 +82,11 @@ The server calls one interface, `LedgerBackend` (`debit` on join, `credit` on ca
 | Mock USDC mint (6 decimals) | `27TmMatw2pcUcw6iMnahZQA1NaUDth8oChmcg7qyfu17` |
 | Vault PDA | `GPN1jjfSGEGpwPMfUXBLsJ4yN3LWukvXS2XcDELyobKv` |
 | Treasury PDA | `BLnGQyKWPkrW2EvaAeh9me1vedWDJ5qnJQHaqRw6PCpP` |
+| Game server key | `AV6mc1SVfWAqQu7aedX7Yg7UxaEuFmvdBa3wG3YPwKon` |
 
-`pnpm --filter @worm/server devnet` (re)runs the setup and a smoke test. It ran `init_config`, `init_arena`, and a real `join($1.00)`: $0.01 went to the treasury, $0.99 to the vault, and the Player account holds $0.495 as the worm plus $0.495 to scatter.
+`pnpm --filter @worm/server devnet` sets the program up; `devnet:server` gives the game server its own key and delegates the arena.
 
-Tested on devnet: `init_config`, `init_arena`, `join`. Not yet tested on devnet: delegation to the Ephemeral Rollup, the ER balance instructions, VRF, `complete_exit`/`withdraw`. The game server still uses the in-memory ledger; it is not yet connected to the program.
+`pnpm --filter @worm/server devnet:round` plays real rounds on devnet: two wallets stake $2 and $1, balances move on the rollup, one dies and stakes again, the other cashes out $1.69 and gets exactly that, and a restarted server refunds a round it lost. The browser flow (faucet, stake, cash out) has also been run end to end. Not used by the game yet: `post_tick_hash` and the VRF scatter.
 
 ## Netcode
 
@@ -86,4 +99,7 @@ Tested on devnet: `init_config`, `init_arena`, `join`. Not yet tested on devnet:
 
 - House bots enter with house money, but only while the map holds less than $25, so the pot doesn't balloon.
 - Disconnecting counts as death (your money spills).
+- The game server decides balances during a round. The program limits it to moving money between players and the pellet pool.
+- If the server restarts during a staked round, you get back what your worm held, not the half that was scattered.
+- Staked pellets left on an empty map stay in the program's pellet pool; nothing pays them out yet.
 - Demo credits live in server memory and reset when it restarts.

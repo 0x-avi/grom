@@ -5,16 +5,21 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
+    "dev:devnet": "DEVNET_SERVER_KEY_FILE=$HOME/.config/solana/hollow-server-devnet.json tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
-    "devnet": "tsx scripts/devnet.ts"
+    "devnet": "tsx scripts/devnet.ts",
+    "devnet:server": "tsx scripts/devnet-server.ts",
+    "devnet:round": "tsx scripts/devnet-round.ts"
   },
   "dependencies": {
     "@solana/spl-token": "~0.4.15",
     "@solana/web3.js": "^1.99.0",
+    "@worm/chain": "workspace:*",
     "@worm/sim": "workspace:*",
-    "ws": "^8.18.0",
-    "tsx": "^4.19.0"
+    "tsx": "^4.19.0",
+    "tweetnacl": "^1.0.3",
+    "ws": "^8.18.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

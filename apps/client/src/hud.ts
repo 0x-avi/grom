@@ -19,6 +19,9 @@ export class Hud {
   credits = 0;
   onPlay: (stake: number) => void = () => {};
   onFaucet: () => void = () => {};
+  playLabel = "Play";
+  faucetLabel = "Refill demo credits";
+  private busy = false;
 
   constructor() {
     const stakes = $("stakes");
@@ -56,8 +59,38 @@ export class Hud {
     }
     const { fee, worm, scatter } = splitStake(this.stake);
     $("split").innerHTML = `${usd(this.stake)} → <b style="color:#7ee787">${usd(worm)}</b> worm · ${usd(scatter)} scattered on the map · ${usd(fee)} fee`;
-    ($("play") as HTMLButtonElement).disabled = this.stake > this.credits;
-    ($("faucet") as HTMLElement).style.display = this.credits < CONFIG.stakeOptions[0] ? "block" : "none";
+    const play = $("play") as HTMLButtonElement;
+    play.disabled = this.busy || this.stake > this.credits;
+    play.textContent = this.playLabel;
+    $("faucet").textContent = this.faucetLabel;
+    $("faucet").style.display = this.faucetLabel && this.credits < CONFIG.stakeOptions[0] ? "block" : "none";
+  }
+
+  /** A stake is being placed: no second click. */
+  setBusy(busy: boolean) {
+    this.busy = busy;
+    this.renderLobby();
+  }
+
+  /** One line under the Play button: progress, or what went wrong. */
+  setNote(text: string, error = false) {
+    $("note").textContent = text;
+    $("note").className = error ? "error" : text ? "progress" : "";
+  }
+
+  /** Clears a progress line that has finished, but leaves errors and payouts up. */
+  clearProgress() {
+    if ($("note").className === "progress") this.setNote("");
+  }
+
+  setPaid(cents: number, signature: string, refund: boolean, devnet: boolean) {
+    const a = document.createElement("a");
+    a.href = `https://explorer.solana.com/tx/${encodeURIComponent(signature)}${devnet ? "?cluster=devnet" : ""}`;
+    a.target = "_blank";
+    a.rel = "noreferrer";
+    a.textContent = "see it on Solana";
+    $("note").replaceChildren(refund ? `Your last round was cut short, so ${usd(cents)} was returned. ` : `${usd(cents)} is in your wallet: `, a);
+    $("note").className = "paid";
   }
 
   showLobby(show: boolean, result?: { kind: "win" | "lose"; text: string }) {

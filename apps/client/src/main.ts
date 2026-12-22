@@ -2,9 +2,10 @@ import * as THREE from "three";
 import { ASHFALL_HOLES, radiusFor, type Hole, type Ledger, type NetPellet, type NetWorm } from "@worm/sim";
 import { Hud, usd, wormLabel } from "./hud";
 import { Input } from "./input";
-import { Connection, defaultServerUrl } from "./net/connection";
+import { Connection } from "./net/connection";
 import { Interpolator } from "./net/interp";
 import { Extrapolator, Predictor } from "./net/predict";
+import { Modes, savedMode, urlFor } from "./modes";
 import { Radar } from "./radar";
 import { PelletRenderer } from "./render/pellets";
 import { createStage } from "./render/scene";
@@ -20,7 +21,7 @@ const interp = new Interpolator();
 const predictor = new Predictor();
 const extrapolator = new Extrapolator();
 
-/** A demo "wallet": a random token kept in this browser. Iteration 4 swaps this for a Solana wallet. */
+/** The demo's "wallet": a random token kept in this browser. Staked modes use a real one (modes.ts). */
 function walletToken(): string {
   let t = localStorage.getItem("hollow-token");
   if (!t) {
@@ -37,11 +38,14 @@ let ledger: Ledger | null = null;
 let playing = false;
 let lastResult: { kind: "win" | "lose"; text: string } | undefined;
 const pellets = new Map<number, NetPellet>();
-const conn = new Connection(defaultServerUrl());
+const conn = new Connection(urlFor(savedMode()));
+const modes = new Modes(hud, conn);
+conn.onNotice = (m) => modes.onNotice(m);
 
 let wasFull = false;
 conn.onStatus = (s) => {
   if (s === "full") wasFull = true;
+  if (s === "off") return hud.setStatus("this mode is closed right now, try another");
   // While waiting for a seat, keep saying so instead of flickering through each retry.
   if (wasFull && s !== "closed") return hud.setStatus("all arenas are full — waiting for a seat…");
   hud.setStatus(s === "open" ? "" : s === "connecting" ? "connecting to server…" : "disconnected — retrying…");
@@ -49,6 +53,9 @@ conn.onStatus = (s) => {
 
 conn.onInit = (m) => {
   myId = m.yourId;
+  if (playing) lastResult = { kind: "lose", text: "The connection dropped and your round ended." };
+  playing = false;
+  hud.showLobby(true, lastResult);
   wasFull = false;
   hud.setStatus("");
   hud.setArena(m.arena);
@@ -58,11 +65,13 @@ conn.onInit = (m) => {
   predictor.reset();
   pellets.clear();
   for (const p of m.pellets) pellets.set(p.id, p);
-  conn.send({ t: "hello", token: walletToken() });
+  if (!modes.onChain) conn.send({ t: "hello", token: walletToken() });
 };
 
 conn.onAccount = (m) => {
-  hud.setCredits(m.credits);
+  if (!modes.onChain) hud.setCredits(m.credits);
+  if (m.playing) modes.seated();
+  else if (playing) modes.roundOver();
   if (playing && !m.playing) hud.showLobby(true, lastResult);
   if (!m.playing && !playing) hud.showLobby(true, lastResult);
   playing = m.playing;
@@ -89,7 +98,8 @@ conn.onSnapshot = (m) => {
 
 hud.onPlay = (stake) => {
   lastResult = undefined;
-  conn.send({ t: "join", stake });
+  if (modes.onChain) void modes.play(stake);
+  else conn.send({ t: "join", stake });
 };
 hud.onFaucet = () => conn.send({ t: "faucet" });
 

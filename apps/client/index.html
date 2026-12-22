@@ -36,6 +36,16 @@
       #result.win { color: var(--gold); } #result.lose { color: #ff7b72; }
       #wallet { font-size: 14px; margin-bottom: 12px; }
       #wallet b { color: #7ee787; font-size: 18px; }
+      #modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin-bottom: 10px; }
+      #modes button { padding: 7px 0; font-size: 13px; border-radius: 0; margin-left: -1px; }
+      #modes button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; } #modes button:last-child { border-radius: 0 8px 8px 0; }
+      #about { font-size: 12px; opacity: .75; line-height: 1.5; margin-bottom: 14px; }
+      #connect { display: none; gap: 8px; margin-bottom: 6px; font-size: 12px; }
+      #connect button { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; }
+      #connect img { width: 18px; height: 18px; border-radius: 4px; }
+      #disconnect { display: none; border: 0; background: none; padding: 0; font-size: 11px; opacity: .6; text-decoration: underline; }
+      #note { font-size: 12px; line-height: 1.5; margin-top: 10px; color: var(--cyan); }
+      #note:empty { display: none; } #note.error { color: #ff7b72; } #note.paid { color: #7ee787; } #note a { color: inherit; }
       #stakes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
       button { font: inherit; color: var(--ink); background: rgba(94,231,255,.08); border: 1px solid rgba(94,231,255,.35); border-radius: 8px; padding: 10px 0; cursor: pointer; }
       button:hover:not(:disabled) { background: rgba(94,231,255,.2); }
@@ -71,11 +81,21 @@
         <h1>H<span>o</span>llow</h1>
         <div class="tag">Stake. Grow. Cash out alive.</div>
         <div id="result"></div>
-        <div id="wallet">demo wallet <b id="credits">$0.00</b></div>
+        <div id="modes" role="group" aria-label="Game mode">
+          <button data-mode="demo">Demo</button>
+          <button data-mode="devnet">Devnet</button>
+          <button data-mode="mainnet">Mainnet</button>
+        </div>
+        <div id="about"></div>
+        <div id="connect"></div>
+        <div id="money">
+        <div id="wallet"><span id="walletName">demo credits</span> <b id="credits">$0.00</b> <button id="disconnect">disconnect</button></div>
         <div id="stakes"></div>
         <div id="split"></div>
         <button id="play">Play</button>
-        <button id="faucet">Wallet empty — refill demo credits</button>
+        <button id="faucet">Refill demo credits</button>
+        </div>
+        <div id="note" role="status"></div>
         <ol id="rules">
           <li>Half your stake becomes your worm; the other half is scattered over the whole planet as pellets.</li>
           <li>Pellets are money. Eat to grow. Boost burns your money into pellets behind you.</li>
