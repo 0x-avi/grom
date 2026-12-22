@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CONFIG,
+  craterAt,
   createWorld,
   dist,
   dot,
@@ -90,7 +91,9 @@ describe("sim on a sphere", () => {
 
   it("turns toward the target no faster than the turn rate", () => {
     const world = emptyWorld();
-    const w = spawnWorm(world, 1);
+    // (Worms turn tighter around craters, so this one starts well clear of them.)
+    let w = spawnWorm(world, 1);
+    while (craterAt(world.holes, normalize(w.segments[0]), CONFIG.craterTurnReach) >= 0) w = spawnWorm(world, 1);
     const h0 = { ...w.heading };
     setInput(world, 1, { targetDir: scale(w.heading, -1), boost: false });
     step(world);

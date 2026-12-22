@@ -6,7 +6,7 @@ import {
   guide,
   scale,
   spacingFor,
-  steerTurn,
+  steerNearCrater,
   surfaceUp,
   toSurface,
   turnHeading,
@@ -56,7 +56,7 @@ function run(start: NetWorm, lead: number, steer: Steer, holes: Hole[]) {
     const s = steer(t, up, dt);
     if (s.turn) h = turnHeading(h, up, s.turn);
     const want = guide(holes, p, up, s.want ?? h);
-    if (want !== h) h = turnHeading(h, up, steerTurn(h, up, want, maxRate * dt));
+    if (want !== h) h = turnHeading(h, up, steerNearCrater(holes, p, h, up, want, maxRate * dt));
     const speed = s.boost && start.mass > CONFIG.minMass ? CONFIG.boostSpeed : CONFIG.baseSpeed;
     ({ p, h } = walk(holes, p, h, speed * dt));
     up = surfaceUp(holes, p);
@@ -204,7 +204,7 @@ export class Extrapolator {
         const inst = d / ((now - prev.at) / 1000);
         rate = prev.rate + (inst - prev.rate) * 0.2;
       }
-      const max = turnRateFor(w.mass);
+      const max = turnRateFor(w.mass) * CONFIG.craterTurn;
       rate = Math.max(-max, Math.min(max, rate));
       this.last.set(w.id, { h: w.heading, at: now, rate });
       if (lead === 0) return w;

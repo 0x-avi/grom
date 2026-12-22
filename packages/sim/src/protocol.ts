@@ -63,8 +63,6 @@ export interface NetWorm {
   exitLeft: number;
   /** Sent head-only because it is far from you: render it on the radar, not in 3D. */
   far: boolean;
-  /** In or just out of a crater: its head can't be killed right now. */
-  shielded: boolean;
   /** Balance in cents (mass is money). */
   mass: number;
   hue: number;
@@ -261,7 +259,7 @@ export function encodeSnapshot(
       }
     }
     w.u16(worm.id);
-    w.u8((worm.alive ? 1 : 0) | (worm.boosting ? 2 : 0) | (worm.exitStartTick >= 0 ? 4 : 0) | (far ? 8 : 0) | (worm.shield > 0 ? 16 : 0));
+    w.u8((worm.alive ? 1 : 0) | (worm.boosting ? 2 : 0) | (worm.exitStartTick >= 0 ? 4 : 0) | (far ? 8 : 0));
     w.u32(Math.max(0, Math.round(worm.mass)));
     w.u16(Math.min(65535, exitLeft));
     w.hue(worm.hue);
@@ -340,7 +338,6 @@ export function decodeServerMessage(buf: ArrayBuffer | ArrayBufferView): ServerM
         boosting: (flags & 2) !== 0,
         exiting: (flags & 4) !== 0,
         far: (flags & 8) !== 0,
-        shielded: (flags & 16) !== 0,
         exitLeft,
         mass,
         hue,

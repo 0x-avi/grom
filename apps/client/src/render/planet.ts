@@ -6,13 +6,6 @@ import { bakeGround } from "./ground";
 /** How far around a crater the model's rock is reshaped to meet the game surface. */
 const BLEND = 77;
 
-/** Shared by every rock material: lets the camera see the worm when rock would be in the way. */
-export const cutaway = {
-  /** Head position, and how open the cutaway is (0 = off). */
-  uCutHead: { value: new THREE.Vector3() },
-  uCut: { value: 0 },
-};
-
 /**
  * The Ashfall planet, with its craters rebuilt from the game's own surface.
  *
@@ -28,7 +21,6 @@ export function loadAshfall(): Promise<THREE.Group> {
       if (!mesh.isMesh) return;
       const mat = mesh.material as THREE.MeshStandardMaterial;
       mat.side = THREE.DoubleSide;
-      addCutaway(mat);
       if (mat.name === "Eroded strata") {
         mat.vertexColors = true;
         mat.flatShading = true;
@@ -124,30 +116,4 @@ function craterGeometry(): THREE.BufferGeometry {
   geo.setIndex(index);
   geo.computeVertexNormals();
   return geo;
-}
-
-/** Drops rock inside a cone from the camera to your head, so a crater wall never hides you. */
-function addCutaway(mat: THREE.MeshStandardMaterial) {
-  mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, cutaway);
-    sh.vertexShader = sh.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vCutPos;")
-      .replace("#include <project_vertex>", "#include <project_vertex>\nvCutPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-    sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vCutPos;\nuniform vec3 uCutHead;\nuniform float uCut;")
-      .replace(
-        "#include <clipping_planes_fragment>",
-        `#include <clipping_planes_fragment>
-        if (uCut > 0.0) {
-          vec3 toHead = uCutHead - cameraPosition;
-          float len = length(toHead);
-          vec3 toHere = vCutPos - cameraPosition;
-          float along = dot(toHere, toHead) / len;
-          float off = length(toHere - toHead * (along / len));
-          // A little noise softens the edge of the opening.
-          float edge = 0.86 + 0.14 * fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-          if (along < len - 45.0 && off < mix(420.0, 130.0, clamp(along / len, 0.0, 1.0)) * uCut * edge) discard;
-        }`,
-      );
-  };
 }

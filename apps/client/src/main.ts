@@ -179,7 +179,7 @@ function frame(now: number) {
   }
   wasAlive = alive;
 
-  wormRenderer.update(worms, time);
+  wormRenderer.update(worms, time, stage.camera.position);
   pelletRenderer.update(pellets.values(), time);
   hud.update(me, worms, myId, { bps: conn.bytesPerSec, rtt: conn.rtt }, ledger, dt);
   radar.draw(stage.frame(), worms, holes, alive ? myId : spectating, time);

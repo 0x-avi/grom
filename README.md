@@ -12,7 +12,7 @@ You stake to enter. **Half your stake becomes your worm. The other half is scatt
 ```bash
 pnpm install
 pnpm dev          # game server on :8080 (30 Hz, 10 house bots) + client on :5173
-pnpm test         # 42 tests: physics, craters, collisions, protocol, money ledger (+ cargo test in programs/hollow)
+pnpm test         # 43 tests: physics, craters, collisions, protocol, money ledger (+ cargo test in programs/hollow)
 ```
 
 Open http://localhost:5173 and pick a mode:
@@ -36,7 +36,7 @@ To run devnet mode on your own server, start it with the program's server key: `
 
 ## What makes it different
 
-- **Hollow planet.** You crawl on the outside of a sphere, or on the inside. 34 craters connect the two. The whole planet is one smooth surface, so worms roll over the lip, down the wall and out the other side, steering all the way. Your head is shielded while you cross (up to 4 s) and for 1.5 s after, once every 10 s.
+- **Hollow planet.** You crawl on the outside of a sphere, or on the inside. 34 craters connect the two. The whole planet is one smooth surface, so worms roll over the lip, down the wall and out the other side, steering all the way. Worms turn more than twice as tightly in and around a crater, so there's room to swerve if someone is waiting on the other side. There's no invincibility.
 - **The 50/50 seed split.** Half of each stake is scattered across the whole map, so newcomers aren't just food for whales.
 - **Public cash-outs.** Leaving takes 30 s under a spotlight: a gold beam, a radar marker, and a ⏏ timer on the leaderboard. Hunting exiting worms is the endgame.
 - **Boost costs money,** dropped as pellets you can't re-eat for 3 s.

@@ -1,10 +1,14 @@
 import * as THREE from "three";
-import { ASHFALL_HOLES, CONFIG, INNER_RADIUS, MID_RADIUS, OUTER_RADIUS, carry, craterAt, normalize, surfaceUp, tangent, walk, type Vec3 } from "@worm/sim";
-import { cutaway, loadAshfall } from "./planet";
+import { ASHFALL_HOLES, CONFIG, INNER_RADIUS, MID_RADIUS, OUTER_RADIUS, carry, normalize, rockDistance, surfaceUp, tangent, walk, type Vec3 } from "@worm/sim";
+import { loadAshfall } from "./planet";
 import { OrbitalSky } from "./orbitalSky";
 
 /** The camera leans toward where the worm will be this many seconds from now, so you see over a crater's lip early. */
-const LOOK_AHEAD = 0.35;
+const LOOK_AHEAD = 0.2;
+/** While the view swings through a crater the camera comes in this close, so it fits in the opening. */
+const CLOSE_UP = 230;
+/** Vertical field of view on open ground, in degrees. */
+const FOV = 50;
 
 /**
  * Stage: the hollow planet, a soft atmosphere, stars, and a chase camera.
@@ -36,7 +40,7 @@ export function createStage(container: HTMLElement) {
   const scene = new THREE.Scene();
   scene.background = null;
 
-  const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 2, 12000);
+  const camera = new THREE.PerspectiveCamera(FOV, window.innerWidth / window.innerHeight, 2, 12000);
 
   // Low ambient + a warm "headlamp" sun that follows the camera (lights the inside too).
   scene.add(new THREE.AmbientLight(0x9aa0b8, 0.55));
@@ -67,8 +71,10 @@ export function createStage(container: HTMLElement) {
   const camTarget = new THREE.Vector3(0, OUTER_RADIUS, 0);
   let viewUp: Vec3 = ctrlUp;
   let camHeight = 600;
+  let camDist = 600;
   const f = new THREE.Vector3();
   const u = new THREE.Vector3();
+  const q = new THREE.Vector3();
 
   const arr = (p: THREE.Vector3): Vec3 => ({ x: p.x, y: p.y, z: p.z });
 
@@ -90,8 +96,20 @@ export function createStage(container: HTMLElement) {
       // (Exactly opposite can't happen while following: the ground turns continuously.)
       viewUp = normalize({ x: viewUp.x * a + want.x * b, y: viewUp.y * a + want.y * b, z: viewUp.z * a + want.z * b });
     }
-    camTarget.lerp(head, 1 - Math.exp(-dt * 9));
+    // Aim at the worm's back rather than its belly, which keeps the sight line off the rock.
+    camTarget.lerp(u.set(up.x, up.y, up.z).multiplyScalar(wormRadius).add(head), 1 - Math.exp(-dt * 9));
     place(head, wormRadius, dt);
+  }
+
+  /** How far the camera can back away from `from` along `dir` before it would touch rock. */
+  function clearance(from: THREE.Vector3, dir: THREE.Vector3, max: number) {
+    let s = 0;
+    for (let i = 0; i < 48 && s < max; i++) {
+      const d = rockDistance(ASHFALL_HOLES, arr(q.copy(from).addScaledVector(dir, s))).d - Math.min(10 + s * 0.08, 30);
+      if (d < 0.5 && s > 25) return s;
+      s += Math.max(d, 4);
+    }
+    return Math.min(s, max);
   }
 
   function place(head: THREE.Vector3, wormRadius: number, dt: number) {
@@ -104,17 +122,26 @@ export function createStage(container: HTMLElement) {
     if (inside) wantHeight = Math.min(wantHeight, INNER_RADIUS * 0.8); // stay inside the shell
     camHeight += (wantHeight - camHeight) * (1 - Math.exp(-dt * 2));
 
-    // Above the target, pulled back for the tilted look.
-    camera.position.copy(camTarget).addScaledVector(u, camHeight).addScaledVector(f, -camHeight * 0.42);
+    // Where the ground is steep the camera glides in close and follows the worm through the opening,
+    // instead of swinging through the rock (which would show the planet's insides).
+    const level = Math.abs(u.dot(camTarget) / camTarget.length());
+    const k = THREE.MathUtils.smoothstep(level, 0.25, 0.9);
+    const full = camHeight * Math.hypot(1, 0.42);
+    // Above the target, pulled back for the tilted look; further back in a crater, where the room is lengthwise.
+    const back = u.clone().addScaledVector(f, -0.42 - 0.9 * (1 - k)).normalize();
+    const near = Math.min(full, CLOSE_UP + wormRadius * 1.5);
+    const want = Math.min(near + (full - near) * k, clearance(camTarget, back, full));
+    camDist += (want - camDist) * (1 - Math.exp(-dt * (want < camDist ? 14 : 4)));
+    camDist = Math.min(camDist, clearance(camTarget, back, camDist));
+    camera.position.copy(camTarget).addScaledVector(back, camDist);
+    // A wider lens makes up for the shorter distance, so you still see where you're going.
+    const fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan((full * 0.26) / camDist)), FOV, 105);
+    if (Math.abs(fov - camera.fov) > 0.01) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
     camera.up.copy(u);
     camera.lookAt(camTarget);
-
-    // Cut away any rock between the camera and the head while the view swings through a crater.
-    const tilt = 1 - Math.abs(u.dot(f.copy(camTarget).normalize()));
-    const crossing = craterAt(ASHFALL_HOLES, normalize(arr(head)), 30) >= 0 || tilt > 0.12;
-    cutaway.uCutHead.value.copy(head);
-    cutaway.uCut.value += ((crossing ? 1 : 0) - cutaway.uCut.value) * (1 - Math.exp(-dt * 10));
-    if (!crossing && cutaway.uCut.value < 0.02) cutaway.uCut.value = 0;
 
     f.set(fwd.x, fwd.y, fwd.z);
     sun.position.copy(camera.position).addScaledVector(f, 300).addScaledVector(u, 200);
@@ -124,6 +151,7 @@ export function createStage(container: HTMLElement) {
   /** Jump straight to a point, facing `forward` (used on spawn). */
   function snapCamera(head: THREE.Vector3, forward: THREE.Vector3) {
     camTarget.copy(head);
+    camDist = 600;
     ctrlUp = viewUp = surfaceUp(ASHFALL_HOLES, arr(head));
     ctrlFwd = tangent(arr(forward), ctrlUp);
   }

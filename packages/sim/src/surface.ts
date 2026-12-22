@@ -1,4 +1,4 @@
-import { INNER_RADIUS, MID_RADIUS, OUTER_RADIUS } from "./config";
+import { CONFIG, INNER_RADIUS, MID_RADIUS, OUTER_RADIUS } from "./config";
 import type { Hole } from "./planet";
 import { add, cross, dot, len, normalize, scale, sub, type Vec3 } from "./vec3";
 
@@ -221,4 +221,25 @@ export function guide(holes: Hole[], p: Vec3, up: Vec3, want: Vec3): Vec3 {
   const w = normalize(want);
   // Running exactly sideways counts as leaving, so a worm grazing the lip can't circle it forever.
   return add(w, scale(along, GUIDE * tilt * (dot(w, along) >= -0.15 ? 1 : -1)));
+}
+
+/** How much tighter than usual a worm can turn here: CONFIG.craterTurn in a crater, easing to 1 on open ground. */
+function craterTurn(holes: Hole[], p: Vec3): number {
+  const n = normalize(p);
+  const i = craterAt(holes, n, CONFIG.craterTurnReach);
+  if (i < 0) return 1;
+  const { dist, angle } = holeCoords(holes[i], n);
+  const outside = Math.max(0, dist - wallAt(holes[i], angle) - LIP);
+  return 1 + (CONFIG.craterTurn - 1) * Math.max(0, 1 - outside / CONFIG.craterTurnReach);
+}
+
+/**
+ * steerTurn, but with room to swerve around craters: sharp, deliberate turns there get up to
+ * CONFIG.craterTurn times the usual rate. Small corrections don't, so holding straight stays steady.
+ */
+export function steerNearCrater(holes: Hole[], p: Vec3, h: Vec3, up: Vec3, want: Vec3, maxTurn: number): number {
+  const all = steerTurn(h, up, want, Math.PI);
+  const sharp = Math.max(0, Math.min(1, (Math.abs(all) - 0.3) / 0.5));
+  if (Math.abs(all) <= maxTurn || !sharp) return steerTurn(h, up, want, maxTurn);
+  return steerTurn(h, up, want, maxTurn * (1 + (craterTurn(holes, p) - 1) * sharp));
 }

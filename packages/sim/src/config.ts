@@ -20,6 +20,12 @@ export const CONFIG = {
   /** Turn rate (rad/s) for the smallest worm; bigger worms turn slower. */
   turnRateMax: 4.2,
   turnRateMin: 1.8,
+  /**
+   * Worms turn this much tighter in a crater and just around it, so there is room to swerve or turn
+   * back when someone is waiting where you come out. Fades to normal over craterTurnReach units.
+   */
+  craterTurn: 2.2,
+  craterTurnReach: 110,
 
   // Body / size curve: size is derived from mass (mass == money later).
   baseRadius: 9,
@@ -71,14 +77,6 @@ export const CONFIG = {
   // Collisions: only the TIP of the head kills you (the front of the snout), never its sides.
   /** The tip sits this far in front of the head centre, as a fraction of the head radius. */
   tipForward: 0.8,
-  /**
-   * Going into a crater shields your head: it can't be killed while you're in there (up to
-   * crossShield seconds) nor for crossShieldAfter seconds once you're out, so you can see where
-   * you've come out and steer. The cooldown stops anyone hopping through craters to stay immune.
-   */
-  crossShield: 4,
-  crossShieldAfter: 1.5,
-  crossShieldCooldown: 10,
   /** Radius of the tip's hit circle, as a fraction of the head radius. */
   tipRadius: 0.3,
   /** A body segment's hit radius as a fraction of its drawn radius (a little forgiving). */

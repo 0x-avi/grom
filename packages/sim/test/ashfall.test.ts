@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ASHFALL_HOLES, CONFIG, INNER_RADIUS, LIP, OUTER_RADIUS, add, craterAt, createWorld, createWorm, cross, dot,
-  holePoint, kill, len, normalize, rockDistance, scale, sub, surfaceUp, tangent, wallAt, type Vec3,
+  holePoint, kill, len, normalize, rockDistance, scale, step, sub, surfaceUp, tangent, wallAt, type Vec3,
 } from "../src";
 import { moveWorm } from "../src/worm";
 
@@ -86,21 +86,37 @@ describe("craters", () => {
     expect(turned).toBeLessThan(0.08);
   });
 
-  it("shields the head through a crater and for a moment after, but not on repeat", () => {
-    const w = approach(HOLES[0], 1, 0);
-    expect(w.shield).toBe(0);
-    let out = false;
-    while (!out) {
-      out = moveWorm(w, DT, HOLES);
-      if (w.inCrater) expect(w.shield).toBeGreaterThan(0);
-    }
-    expect(w.shield).toBeCloseTo(CONFIG.crossShieldAfter, 1);
-    // Straight back in: the cooldown is still running.
-    for (let t = 0; t < CONFIG.tickRate * 6 && !(w.inCrater && w.shield === 0); t++) {
-      w.input = { targetDir: sub(scale(HOLES[0].dir, INNER_RADIUS), w.trail[0]), boost: false };
-      moveWorm(w, DT, HOLES);
-    }
-    expect(w.inCrater).toBe(true);
+  it("coming out of a crater, there is room to turn back before going far", () => {
+    // Even a fat worm that holds "back the way I came" on reaching the far side turns round close to the lip.
+    const far = (mass: number) => {
+      const w = approach(HOLES[0], 1, 0, mass);
+      while (!moveWorm(w, DT, HOLES));
+      const out = w.trail[0];
+      const away = w.heading;
+      let reach = 0;
+      for (let t = 0; t < CONFIG.tickRate * 3 && dot(w.heading, away) > -0.9; t++) {
+        w.input = { targetDir: add(scale(away, -1), scale(cross(w.up, away), 0.05)), boost: false };
+        moveWorm(w, DT, HOLES);
+        reach = Math.max(reach, dot(sub(w.trail[0], out), away));
+      }
+      expect(dot(w.heading, away)).toBeLessThan(-0.8);
+      return reach;
+    };
+    expect(far(100)).toBeLessThan(40);
+    expect(far(5000)).toBeLessThan(75);
+  });
+
+  it("crossing gives no invincibility: running into a body right after coming out kills", () => {
+    const world = createWorld(5);
+    const w = approach(HOLES[0], 1, 0, 100);
+    world.worms.set(1, w);
+    while (!moveWorm(w, DT, HOLES));
+    const ahead = add(w.trail[0], scale(w.heading, 45));
+    const side = cross(w.up, w.heading);
+    const wall = createWorm(2, scale(normalize(add(ahead, scale(side, 60))), INNER_RADIUS), side, 400, 0, INNER_RADIUS);
+    world.worms.set(2, wall);
+    for (let t = 0; t < 20 && w.alive; t++) step(world);
+    expect(w.alive).toBe(false);
   });
 
   it("a worm killed inside a crater spills every pellet onto flat ground", () => {

@@ -4,7 +4,7 @@ import { ASHFALL_HOLES, CONFIG, radiusFor, segmentTaper, surfaceUp, type NetWorm
 import { toGround } from "./ground";
 
 /** The worm fields the renderer needs (server snapshots provide these). */
-export type RenderWorm = Pick<NetWorm, "id" | "alive" | "boosting" | "exiting" | "far" | "shielded" | "mass" | "hue" | "heading" | "segments">;
+export type RenderWorm = Pick<NetWorm, "id" | "alive" | "boosting" | "exiting" | "far" | "mass" | "hue" | "heading" | "segments">;
 
 const MAX_SEGMENTS = 4000;
 /**
@@ -284,7 +284,7 @@ export class WormRenderer {
     }
   }
 
-  update(worms: Iterable<RenderWorm>, time: number) {
+  update(worms: Iterable<RenderWorm>, time: number, eye: THREE.Vector3) {
     const dt = Math.max(0, Math.min(0.1, time - this.lastTime));
     this.lastTime = time;
     let n = 0;
@@ -327,6 +327,8 @@ export class WormRenderer {
         this.fx.set(ahead.x - g.x, ahead.y - g.y, ahead.z - g.z);
         this.orientAlong(this.fx, this.ups[i]);
         this.p.set(g.x, g.y, g.z).addScaledVector(this.ups[i], SEGMENT_LIFT * scale);
+        // In a tight crater a body can pass right by the camera: leave out what would fill the lens.
+        if (this.p.distanceTo(eye) < rr * 2.2) continue;
         this.s.setScalar(scale);
         this.m.compose(this.p, this.q, this.s);
         this.body.setMatrixAt(n, this.m);
@@ -342,8 +344,7 @@ export class WormRenderer {
           // Cashing out: the whole body ripples gold so everyone can spot the money leaving.
           const wave = 0.5 + 0.5 * Math.sin(time * 6 - i * 0.35);
           this.c.setHSL(0.12, 0.95, 0.45 + 0.25 * wave);
-        } else if (w.shielded) this.c.setHSL(w.hue, 0.55, 0.62 + 0.14 * Math.sin(time * 10 - i * 0.4)); // can't be killed right now
-        else this.c.setHSL(w.hue, 0.85, band + glow);
+        } else this.c.setHSL(w.hue, 0.85, band + glow);
         this.body.setColorAt(n, this.c);
         n++;
       }
@@ -374,7 +375,7 @@ export class WormRenderer {
         } else this.weights.fill(0);
         for (let k = 0; k < infl.length; k++) infl[k] = this.weights[k] ?? 0;
         const mat = mesh.material as THREE.MeshStandardMaterial;
-        mat.emissiveIntensity = w.exiting ? 0.35 + 0.25 * Math.sin(time * 6) : w.shielded ? 0.3 + 0.2 * Math.sin(time * 10) : w.boosting ? 0.15 : 0;
+        mat.emissiveIntensity = w.exiting ? 0.35 + 0.25 * Math.sin(time * 6) : w.boosting ? 0.15 : 0;
       }
 
       let beam = this.beams.get(w.id);

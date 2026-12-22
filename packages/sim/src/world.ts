@@ -222,7 +222,7 @@ export function step(world: World, dt: number = 1 / CONFIG.tickRate): void {
   world.bodies.rebuild(world.worms.values());
   const hits = new Map<number, number>(); // victim → killer
   for (const w of world.worms.values()) {
-    if (!w.alive || w.shield > 0) continue;
+    if (!w.alive) continue;
     const h = w.segments[0];
     const killer = world.bodies.tipHit(h, w.heading, radiusFor(w.mass), w.id);
     if (killer) hits.set(w.id, killer);

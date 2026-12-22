@@ -1,6 +1,6 @@
 import { CONFIG, INNER_RADIUS, OUTER_RADIUS } from "./config";
 import { sideOf, type Hole } from "./planet";
-import { carry, craterAt, guide, steerTurn, surfaceUp, turnHeading, walk } from "./surface";
+import { carry, craterAt, guide, steerNearCrater, surfaceUp, turnHeading, walk } from "./surface";
 import { add, cross, dot, len, normalize, scale, tangent, type Vec3 } from "./vec3";
 
 export interface WormInput {
@@ -46,10 +46,6 @@ export interface Worm {
   /** The surface the head was last fully on: 1 outer, −1 inner (unchanged while in a crater). */
   side: 1 | -1;
   inCrater: boolean;
-  /** Seconds left during which this worm's head can't be killed (see CONFIG.crossShield). */
-  shield: number;
-  /** Seconds until going into a crater shields again. */
-  shieldCooldown: number;
   input: WormInput;
   hue: number;
 }
@@ -107,7 +103,7 @@ function geodesicStep(p: Vec3, h: Vec3, arc: number): { p: Vec3; h: Vec3 } {
 }
 
 /** Lay out a fresh worm on the outer surface at unit `pos`, facing `heading`, trailing behind. */
-export function createWorm(id: number, pos: Vec3, heading: Vec3, mass: number, hue: number, radius = OUTER_RADIUS): Worm {
+export function createWorm(id: number, pos: Vec3, heading: Vec3, mass: number, hue: number, radius: number = OUTER_RADIUS): Worm {
   const n = normalize(pos);
   const h = tangent(heading, n);
   const length = lengthFor(mass);
@@ -134,8 +130,6 @@ export function createWorm(id: number, pos: Vec3, heading: Vec3, mass: number, h
     up: scale(normalize(pos), radius >= OUTER_RADIUS ? 1 : -1),
     side: radius >= OUTER_RADIUS ? 1 : -1,
     inCrater: false,
-    shield: 0,
-    shieldCooldown: 0,
     input: { targetDir: null, boost: false },
     hue,
   };
@@ -190,7 +184,7 @@ export function moveWorm(w: Worm, dt: number, holes: Hole[] = []): boolean {
   const { targetDir, up: aimedUp } = w.input;
   const aim = !targetDir ? w.heading : aimedUp ? carry(targetDir, aimedUp, w.up) : targetDir;
   const want = guide(holes, w.trail[0], w.up, aim);
-  if (want !== w.heading) w.heading = turnHeading(w.heading, w.up, steerTurn(w.heading, w.up, want, turnRateFor(w.mass) * dt));
+  if (want !== w.heading) w.heading = turnHeading(w.heading, w.up, steerNearCrater(holes, w.trail[0], w.heading, w.up, want, turnRateFor(w.mass) * dt));
   w.boosting = w.input.boost && canBoost(w);
   const speed = w.boosting ? CONFIG.boostSpeed : CONFIG.baseSpeed;
   const moved = walk(holes, w.trail[0], w.heading, speed * dt);
@@ -198,17 +192,9 @@ export function moveWorm(w: Worm, dt: number, holes: Hole[] = []): boolean {
   w.heading = moved.h;
   w.up = surfaceUp(holes, newHead);
 
-  w.shield = Math.max(0, w.shield - dt);
-  w.shieldCooldown = Math.max(0, w.shieldCooldown - dt);
   const inCrater = craterAt(holes, normalize(newHead)) >= 0;
   let switched = false;
-  if (inCrater && !w.inCrater && w.shieldCooldown === 0) {
-    w.shield = CONFIG.crossShield;
-    w.shieldCooldown = CONFIG.crossShieldCooldown;
-  }
   if (!inCrater) {
-    // Back on open ground: a moment to look around, then you're fair game.
-    if (w.inCrater) w.shield = Math.min(w.shield, CONFIG.crossShieldAfter);
     const side = sideOf(newHead);
     switched = side !== w.side;
     w.side = side;
