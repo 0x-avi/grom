@@ -55,14 +55,15 @@ packages/chain   The program's addresses, accounts and instructions, shared by b
 programs/hollow  Anchor 1.2 + MagicBlock ephemeral-rollups-sdk 0.20 + VRF.
 ```
 
-**Money is mass, in whole cents.** The invariant `vault == Σ worm balances + Σ pellet values` is checked after every tick in tests (4,000 chaotic ticks with joins, boosts, deaths, cash-outs and disconnects). The server also logs it every 10 s. The 1% fee goes to a separate treasury.
+**Money is mass, in whole cents.** The invariant `vault == Σ worm balances + Σ pellet values` is checked after every tick in tests (4,000 chaotic ticks with joins, boosts, deaths, cash-outs and disconnects). The server also logs it every 10 s. There is no entry fee for now: every cent staked goes into play.
 
 ### On-chain design (`programs/hollow`)
 
 | Where | Instruction | What it does |
 |---|---|---|
-| L1 | `init_config`, `init_arena` | Mint, fee (1%), worm share (50%), exit time (30 s), server key; vault and treasury PDAs |
-| L1 | `join(stake, session_key)` | Fee → treasury; the rest → vault. Player gets `balance` = 50% and `pending_scatter` = 50% |
+| L1 | `init_config`, `init_arena` | Mint, fee (currently 0), worm share (50%), exit time (30 s), server key; vault and treasury PDAs |
+| L1 | `set_server`, `set_fee` | Admin settings |
+| L1 | `join(stake, session_key)` | Stake → vault (minus the fee, if one is set). Player gets `balance` = 50% and `pending_scatter` = 50% |
 | L1 → ER | `delegate_player`, `delegate_arena` | Player and Arena accounts move to the Ephemeral Rollup for gasless, millisecond updates. **The vault is never delegated** |
 | ER | `settle_join`, `apply_delta`, `mark_dead` | Server-signed balance moves between Player and the Arena pellet pool. A death also sends the Player account back to L1, so you can stake again |
 | ER | `post_tick_hash` | Hash of each tick's inputs and state, for replay and audit |
@@ -86,7 +87,7 @@ In devnet mode the server writes every player's balance to the rollup about ever
 
 `pnpm --filter @worm/server devnet` sets the program up; `devnet:server` gives the game server its own key and delegates the arena.
 
-`pnpm --filter @worm/server devnet:round` plays real rounds on devnet: two wallets stake $2 and $1, balances move on the rollup, one dies and stakes again, the other cashes out $1.69 and gets exactly that, and a restarted server refunds a round it lost. The browser flow (faucet, stake, cash out) has also been run end to end. Not used by the game yet: `post_tick_hash` and the VRF scatter.
+`pnpm --filter @worm/server devnet:round` plays real rounds on devnet: two wallets stake $2 and $1, balances move on the rollup, one dies and stakes again, the other cashes out $1.70 and gets exactly that, and a restarted server refunds a round it lost. The browser flow (faucet, stake, cash out) has also been run end to end. Not used by the game yet: `post_tick_hash` and the VRF scatter.
 
 ## Netcode
 

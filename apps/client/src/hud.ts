@@ -58,7 +58,7 @@ export class Hud {
       b.classList.toggle("sel", s === this.stake);
     }
     const { fee, worm, scatter } = splitStake(this.stake);
-    $("split").innerHTML = `${usd(this.stake)} → <b style="color:#7ee787">${usd(worm)}</b> worm · ${usd(scatter)} scattered on the map · ${usd(fee)} fee`;
+    $("split").innerHTML = `${usd(this.stake)} → <b style="color:#7ee787">${usd(worm)}</b> worm · ${usd(scatter)} scattered on the map${fee ? ` · ${usd(fee)} fee` : ""}`;
     const play = $("play") as HTMLButtonElement;
     play.disabled = this.busy || this.stake > this.credits;
     play.textContent = this.playLabel;
@@ -148,7 +148,7 @@ export class Hud {
           return `<div class="row ${cls}"><span>${w.id === myId ? "you" : wormLabel(w.id)}${tag}</span><span>${usd(w.mass)}</span></div>`;
         })
         .join("");
-      if (ledger) $("ledger").textContent = `pot ${usd(ledger.vault)} · paid out ${usd(ledger.paidOut)} · fees ${usd(ledger.treasury)}`;
+      if (ledger) $("ledger").textContent = `pot ${usd(ledger.vault)} · paid out ${usd(ledger.paidOut)}`;
     }
   }
 

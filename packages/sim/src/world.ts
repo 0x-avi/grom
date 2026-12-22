@@ -34,7 +34,7 @@ export interface World {
    *   vault == Σ alive worm mass + Σ pellet value
    */
   vault: number;
-  /** House fees (1%), kept apart from gameplay money. */
+  /** House fees (none for now), kept apart from gameplay money. */
   treasury: number;
   /** Total cashed out by successful exits. */
   paidOut: number;
@@ -121,7 +121,7 @@ function scatter(world: World, amount: number, hue: number): void {
   }
 }
 
-/** Split a stake (cents) per the rules: 1% fee, then half the rest is the worm, half is scattered. */
+/** Split a stake (cents) per the rules: any fee first, then half the rest is the worm, half is scattered. */
 export function splitStake(stake: number): { fee: number; worm: number; scatter: number } {
   const s = Math.floor(stake);
   const fee = Math.floor((s * CONFIG.feeBps) / 10_000);

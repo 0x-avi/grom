@@ -33,7 +33,10 @@ const [a, b] = [Keypair.generate(), Keypair.generate()];
 const [A, B] = [a, b].map((k) => k.publicKey.toBase58());
 await Promise.all([rounds.faucet(A, "a"), rounds.faucet(B, "b")]);
 log("faucet:", await usdc(a), await usdc(b));
+const fees = async () => Number((await conn.getTokenAccountBalance(rounds.program.treasury)).value.amount);
+const feesBefore = await fees();
 await Promise.all([stake(a, 200), stake(b, 100)]);
+log("fee taken:", (await fees()) - feesBefore);
 log("both staked and live on the rollup ($2 and $1)");
 
 // A eats 30¢ of pellets, B boosts away 10¢, then B dies with 40¢ and A eats it.
@@ -41,17 +44,17 @@ const sync = async (list: { wallet: string; cents: number }[]) => {
   await new Promise((r) => setTimeout(r, 2100));
   rounds.sync(() => list);
 };
-await sync([{ wallet: A, cents: 129 }, { wallet: B, cents: 40 }]);
+await sync([{ wallet: A, cents: 130 }, { wallet: B, cents: 40 }]);
 const death = rounds.died(B, 40, A).then(() => log("B died; account back on Solana"));
-await sync([{ wallet: A, cents: 169 }]);
+await sync([{ wallet: A, cents: 170 }]);
 rounds.startExit(A);
-log("A pressed E at $1.69");
+log("A pressed E at $1.70");
 await death;
 await stake(b, 100);
 log("B staked again after dying");
 await new Promise((r) => setTimeout(r, 15_000));
-const paid = await rounds.cashedOut(A, 169);
-log("A paid", paid, "wallet now", await usdc(a), "(expected 19.69)");
+const paid = await rounds.cashedOut(A, 170);
+log("A paid", paid, "wallet now", await usdc(a), "(expected 19.70)");
 log("server restart for B:");
 const fresh = new ChainRounds(CLUSTERS.devnet, server);
 log("B refunded", await fresh.recover(B), "wallet now", await usdc(b));

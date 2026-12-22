@@ -118,7 +118,7 @@ export class Modes {
     $("disconnect").style.display = address ? "inline" : "none";
     $("money").style.display = needWallet ? "none" : "block";
     $("connect").style.display = needWallet && !closed ? "grid" : "none";
-    this.hud.faucetLabel = mode === "demo" ? "Refill demo credits" : mode === "devnet" ? "Get 20 test USDC and fee money" : "";
+    this.hud.faucetLabel = mode === "demo" ? "Refill demo credits" : mode === "devnet" ? "Get 20 test USDC and a little SOL" : "";
     this.hud.playLabel = mode === "demo" ? "Play" : "Stake and play";
     this.hud.renderLobby();
     if (!needWallet || closed) return;

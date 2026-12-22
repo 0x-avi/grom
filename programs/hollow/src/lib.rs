@@ -3,7 +3,7 @@
 //! Money flow (all amounts in the mint's base units, e.g. micro-USDC):
 //!
 //! ```text
-//!  L1  join(stake) ──► fee (1%) → treasury token account
+//!  L1  join(stake) ──► fee (if any) → treasury token account
 //!                 └──► rest     → vault token account  (never delegated)
 //!                       Player.balance = 50%, Player.pending_scatter = 50%
 //!  L1  delegate_player / delegate_arena ──► Ephemeral Rollup (gasless, ms updates)
@@ -69,8 +69,15 @@ pub mod hollow {
     }
 
     /// Change the game server's key. Admin only, so the server never needs the admin key.
-    pub fn set_server(ctx: Context<SetServer>, server: Pubkey) -> Result<()> {
+    pub fn set_server(ctx: Context<AdminConfig>, server: Pubkey) -> Result<()> {
         ctx.accounts.config.server = server;
+        Ok(())
+    }
+
+    /// Change the entry fee (basis points, max 10%). Admin only; rounds already staked aren't affected.
+    pub fn set_fee(ctx: Context<AdminConfig>, fee_bps: u16) -> Result<()> {
+        require!(fee_bps <= 1_000, HollowError::BadParams);
+        ctx.accounts.config.fee_bps = fee_bps;
         Ok(())
     }
 
@@ -87,7 +94,7 @@ pub mod hollow {
 
     // ───────────────────────────── L1: join ─────────────────────────────
 
-    /// Deposit `stake`: 1% fee to the treasury, the rest to the vault.
+    /// Deposit `stake`: the fee, if one is set, goes to the treasury; the rest to the vault.
     /// Half the rest becomes your worm (`balance`), half is scattered across the map (`pending_scatter`).
     /// `session_key` is a throwaway key the browser holds so gameplay calls need no wallet popups.
     pub fn join(ctx: Context<Join>, stake: u64, session_key: Pubkey) -> Result<()> {
@@ -292,7 +299,7 @@ pub mod hollow {
         Ok(())
     }
 
-    /// Admin takes the 1% fees.
+    /// Admin takes any fees collected.
     pub fn withdraw_fees(ctx: Context<WithdrawFees>, amount: u64) -> Result<()> {
         let bump = ctx.accounts.config.bump;
         let seeds: &[&[&[u8]]] = &[&[CONFIG_SEED, &[bump]]];
@@ -521,7 +528,7 @@ pub struct VoidRound<'info> {
 }
 
 #[derive(Accounts)]
-pub struct SetServer<'info> {
+pub struct AdminConfig<'info> {
     #[account(address = config.admin @ HollowError::Unauthorized)]
     pub admin: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
@@ -677,6 +684,7 @@ mod tests {
         // Same cases as packages/sim money.test.ts (cents).
         assert_eq!(split_stake(100, 100, 5000), (1, 50, 49));
         assert_eq!(split_stake(1000, 100, 5000), (10, 495, 495));
+        assert_eq!(split_stake(100, 0, 5000), (0, 50, 50));
         for s in [100u64, 137, 200, 999, 5000, 1_000_000] {
             let (f, w, sc) = split_stake(s, 100, 5000);
             assert_eq!(f + w + sc, s);

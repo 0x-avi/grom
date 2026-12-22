@@ -4,7 +4,7 @@
  *   pnpm --filter @worm/server devnet          # idempotent
  *
  * 1. Creates a mock-USDC mint (6 decimals), once, saved to devnet.json.
- * 2. init_config (1% fee, 50% worm share, 30 s exit, $0.50 min stake) + vault/treasury PDAs.
+ * 2. init_config (no fee, 50% worm share, 30 s exit, $0.50 min stake) + vault/treasury PDAs.
  * 3. init_arena.
  * 4. Mints test USDC to the admin wallet and calls join($1.00), then prints the on-chain split.
  *
@@ -83,7 +83,7 @@ async function main() {
           [TOKEN_PROGRAM_ID, false, false],
           [SystemProgram.programId, false, false],
         ],
-        [admin.publicKey.toBuffer(), u16(100), u16(5000), u32(30), u64(500_000n)],
+        [admin.publicKey.toBuffer(), u16(0), u16(5000), u32(30), u64(500_000n)],
       ),
     );
   } else console.log("· config already initialised");

@@ -2,22 +2,22 @@ import { describe, expect, it } from "vitest";
 import { CONFIG, createRng, createWorld, joinWorld, kill, ledgerError, removeWorm, setInput, splitStake, step, toggleExit, type Vec3 } from "../src";
 
 describe("money", () => {
-  it("splits a stake: 1% fee, half the rest is the worm, half is scattered", () => {
-    expect(splitStake(100)).toEqual({ fee: 1, worm: 50, scatter: 49 });
-    expect(splitStake(1000)).toEqual({ fee: 10, worm: 495, scatter: 495 });
+  it("splits a stake with no fee: half is the worm, half is scattered", () => {
+    expect(splitStake(100)).toEqual({ fee: 0, worm: 50, scatter: 50 });
+    expect(splitStake(1000)).toEqual({ fee: 0, worm: 500, scatter: 500 });
     for (const s of [100, 137, 200, 999, 5000]) {
       const { fee, worm, scatter } = splitStake(s);
       expect(fee + worm + scatter).toBe(s);
     }
   });
 
-  it("joining puts the stake in the vault: worm + scattered pellets, fee in the treasury", () => {
+  it("joining puts the stake in the vault: worm + scattered pellets, nothing in the treasury", () => {
     const world = createWorld(1);
     const w = joinWorld(world, 1, 1000);
-    expect(w.mass).toBe(495);
-    expect(world.pellets.totalValue).toBe(495);
-    expect(world.vault).toBe(990);
-    expect(world.treasury).toBe(10);
+    expect(w.mass).toBe(500);
+    expect(world.pellets.totalValue).toBe(500);
+    expect(world.vault).toBe(1000);
+    expect(world.treasury).toBe(0);
     expect(ledgerError(world)).toBe(0);
     // Scattered across the map, not around the worm: some pellets are far away.
     const far = [...world.pellets.all()].filter((p) => Math.hypot(p.x - w.segments[0].x, p.y - w.segments[0].y, p.z - w.segments[0].z) > 600);

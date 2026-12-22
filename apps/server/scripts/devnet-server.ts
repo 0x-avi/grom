@@ -4,12 +4,13 @@
  *   pnpm --filter @worm/server devnet:server     # idempotent
  *
  * Creates ~/.config/solana/hollow-server-devnet.json, funds it (SOL for fees, test USDC for the
- * faucet), makes it the program's server key and delegates the arena to the rollup.
+ * faucet), makes it the program's server key, matches the entry fee to the game's and delegates the arena to the rollup.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { CLUSTERS, DELEGATION_PROGRAM, HollowProgram } from "@worm/chain";
+import { CONFIG } from "@worm/sim";
 import { getAccount, getOrCreateAssociatedTokenAccount, mintTo } from "@solana/spl-token";
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction, type TransactionInstruction } from "@solana/web3.js";
 
@@ -35,6 +36,8 @@ if ((await getAccount(conn, ata.address)).amount < 10_000_000_000n) {
 }
 const config = (await conn.getAccountInfo(program.config))!;
 if (!new PublicKey(config.data.subarray(40, 72)).equals(server.publicKey)) await send("set_server", program.setServer(admin.publicKey, server.publicKey));
+// Config: 8 discriminator, admin 32, server 32, mint 32, then fee_bps u16.
+if (config.data.readUInt16LE(104) !== CONFIG.feeBps) await send(`set_fee(${CONFIG.feeBps})`, program.setFee(admin.publicKey, CONFIG.feeBps));
 const arena = (await conn.getAccountInfo(program.arena))!;
 if (!arena.owner.equals(DELEGATION_PROGRAM)) await send("delegate_arena", program.delegateArena(admin.publicKey));
 console.log(`server key ${server.publicKey.toBase58()} (${serverFile})`);

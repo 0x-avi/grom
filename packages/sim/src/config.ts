@@ -42,9 +42,9 @@ export const CONFIG = {
    */
   growRateFactor: 0.6,
 
-  // Money. Mass IS money: 1 mass = 1 cent (integer). A $1.00 stake → 1¢ fee, 50¢ worm, 49¢ scattered.
-  /** House fee on entry, in basis points (1%). */
-  feeBps: 100,
+  // Money. Mass IS money: 1 mass = 1 cent (integer). A $1.00 stake → 50¢ worm, 50¢ scattered.
+  /** House fee on entry, in basis points. None for now. On-chain modes use the program's own setting (set_fee). */
+  feeBps: 0,
   /** Share of the post-fee stake that becomes your worm; the rest is scattered across the map. */
   wormShareBps: 5000,
   /** Stakes offered in the lobby, in cents. */

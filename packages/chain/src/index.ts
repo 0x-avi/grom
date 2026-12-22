@@ -238,6 +238,11 @@ export class HollowProgram {
   setServer(admin: PublicKey, server: PublicKey) {
     return this.ix("set_server", [[admin, true, false], [this.config, false, true]], server.toBytes());
   }
+
+  /** Entry fee in basis points (0 = none). */
+  setFee(admin: PublicKey, bps: number) {
+    return this.ix("set_fee", [[admin, true, false], [this.config, false, true]], new Uint8Array([bps & 255, bps >> 8]));
+  }
 }
 
 let salt = 0;
