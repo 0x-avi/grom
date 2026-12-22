@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 import type { WebSocket } from "ws";
 import {
   CONFIG,
+  cleanNick,
   createRng,
   createWorld,
   encodeAccount,
@@ -37,6 +37,8 @@ export interface Client {
   id: number;
   ws: WebSocket;
   token: string | null;
+  /** Chosen by the player; the only name others ever see. */
+  nick: string;
   inRound: boolean;
   /** On-chain modes: the Solana wallet that staked. */
   wallet: string | null;
@@ -47,11 +49,8 @@ export interface Client {
 /** Who a client is on the leaderboard: their staking wallet, or their demo token (never shown). */
 const keyOf = (c: Client) => c.wallet ?? c.token;
 
-function nameOf(c: Client): string {
-  if (c.wallet) return `${c.wallet.slice(0, 4)}…${c.wallet.slice(-4)}`;
-  if (c.token) return `guest ${createHash("sha256").update(c.token).digest("hex").slice(0, 4)}`;
-  return `player #${c.id}`;
-}
+/** Never the wallet address: other players have no business seeing it. */
+const nameOf = (c: Client) => c.nick || `player #${c.id}`;
 
 /** Told about everything that changes a staked player's money, so it can be mirrored on-chain. */
 export interface StakedRounds {
@@ -119,7 +118,7 @@ export class Arena {
   }
 
   connect(ws: WebSocket): Client {
-    const client: Client = { id: this.takeId(), ws, token: null, inRound: false, wallet: null, boardSeen: -1 };
+    const client: Client = { id: this.takeId(), ws, token: null, nick: "", inRound: false, wallet: null, boardSeen: -1 };
     this.clients.set(client.id, client);
     this.emptySince = null;
     ws.send(encodeInit(client.id, this.world.tick, this.world.holes, [...this.world.pellets.all()], this.number));
@@ -135,6 +134,16 @@ export class Arena {
   announceNames() {
     const names = Object.fromEntries([...this.clients.values()].map((c) => [c.id, nameOf(c)]));
     for (const c of this.clients.values()) this.tell(c, { t: "names", names });
+  }
+
+  setNick(c: Client, raw: string) {
+    const nick = cleanNick(raw);
+    if (!nick || c.inRound) return;
+    // Two people in one arena can't share a name.
+    const taken = new Set([...this.clients.values()].filter((o) => o !== c).map((o) => o.nick.toLowerCase()));
+    c.nick = nick;
+    for (let n = 2; taken.has(c.nick.toLowerCase()); n++) c.nick = `${nick} ${n}`;
+    this.announceNames();
   }
 
   private who(id: number): [key: string, name: string, bot: boolean] | null {

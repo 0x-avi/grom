@@ -32,6 +32,8 @@ Open http://localhost:5173 and pick a mode:
 | **Devnet** | Test USDC from your Solana wallet, through the program and MagicBlock's rollup | People only, no bots |
 | **Mainnet** | Real USDC, behind a notice you have to tick | Built, but switched off. The program isn't deployed there |
 
+You pick a nickname before your first round. It is the only name other players see; the game never shows them your wallet address (stakes and payouts are still public on Solana itself).
+
 Devnet works with any Wallet Standard wallet (Phantom, Solflare, Backpack), or a throwaway key kept in your browser. A button in the lobby gives you test USDC and a little SOL. You approve one transaction per round, the stake; cash-outs arrive without a popup.
 
 To run devnet mode on your own server, start it with the program's server key: `pnpm --filter @worm/server dev:devnet` (reads `~/.config/solana/hollow-server-devnet.json`), or set `DEVNET_SERVER_KEY` to the key's JSON array. Without a key the mode stays closed.

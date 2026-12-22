@@ -69,6 +69,12 @@ main { flex: 1 0 auto; display: flex; align-items: center; justify-content: spac
 .heading { display: flex; align-items: center; gap: 15px; font-size: 13px; letter-spacing: .25em; color: #b1cde1; margin-bottom: 14px; }
 .heading::before, .heading::after { content: ""; height: 1px; flex: 1; background: linear-gradient(90deg, transparent, #79d7f485); }
 .heading::after { transform: scaleX(-1); }
+#nick { display: none; gap: 12px; }
+#nick p { margin: 0; font-size: 14px; }
+#nickIn { font: 20px Geo, sans-serif; color: #fff; background: #0b2030e0; border: 1px solid #55829b; padding: 11px 16px; text-align: center; user-select: text; min-width: 0; }
+#nickIn:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 10px #29baff66; }
+#nickNow { display: none; color: var(--muted); font-size: 16px; margin-bottom: 10px; overflow-wrap: anywhere; }
+#nickNow button { font-size: 12px; color: #9db4c8; text-decoration: underline; text-underline-offset: 4px; margin-left: 8px; }
 #risk { display: flex; gap: 12px; text-align: left; font-size: 14px; line-height: 1.35; color: var(--muted); border: 1px solid #ff687c88; background: #ff687c14; padding: 10px 14px; margin-bottom: 14px; cursor: pointer; }
 #risk[hidden] { display: none; }
 #risk strong { color: #ff8894; }

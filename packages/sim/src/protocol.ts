@@ -24,10 +24,22 @@ export const VIEW_ANGLE = 1.3;
 const POS_Q = 32767 / (CONFIG.planetRadius * 1.05);
 const DIR_Q = 32767;
 
+/** Longest nickname, in characters. */
+export const NICK_MAX = 16;
+
+/** The nickname as everyone will see it, or "" if nothing usable is left. No "#", so nobody can pose as "bot #3". */
+export function cleanNick(raw: string): string {
+  const s = raw.slice(0, 200).normalize("NFC").replace(/[^\p{L}\p{N} _.-]/gu, "").replace(/\s+/g, " ").trim();
+  const cut = [...s].slice(0, NICK_MAX).join("").trim();
+  return (cut.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 2 ? cut : "";
+}
+
 // ---------- client → server ----------
 
 export type ClientMessage =
   | { t: "hello"; token: string }
+  /** What other players see you as. */
+  | { t: "name"; name: string }
   | { t: "join"; stake: number }
   | { t: "input"; d: [number, number, number] | null; b: boolean; u?: [number, number, number] }
   | { t: "exit" }

@@ -1,4 +1,4 @@
-import type { ChainNotice } from "@worm/sim";
+import { cleanNick, type ChainNotice } from "@worm/sim";
 import type { Hud } from "./hud";
 import { defaultServerUrl, type Connection } from "./net/connection";
 import type { ChainWallet } from "./wallet";
@@ -7,6 +7,7 @@ export type Mode = "demo" | "devnet" | "mainnet";
 
 const $ = (id: string) => document.getElementById(id)!;
 const MODE_KEY = "hollow-mode";
+const NICK_KEY = "grom-nickname";
 /** Real money. Stays off until the program is deployed there and this is set on purpose. */
 const MAINNET_OPEN = import.meta.env.VITE_MAINNET_ENABLED === "1";
 
@@ -30,6 +31,9 @@ export function savedMode(): Mode {
 /** The lobby's mode picker, and everything about staking from a real wallet. */
 export class Modes {
   mode: Mode = savedMode();
+  /** Asked for before anything else; what other players see instead of a wallet address. */
+  nick = cleanNick(localStorage.getItem(NICK_KEY) ?? "");
+  private naming = !this.nick;
   private wallet: ChainWallet | null = null;
   private explain: (e: unknown) => string = String;
   private nonce = "";
@@ -46,11 +50,42 @@ export class Modes {
       await this.wallet?.disconnect();
       this.render();
     };
+    const field = $("nickIn") as HTMLInputElement;
+    // Typing a name mustn't steer, mute or start a round.
+    for (const type of ["keydown", "keyup"] as const) field.addEventListener(type, (e) => e.stopPropagation());
+    $("nick").onsubmit = (e) => {
+      e.preventDefault();
+      const nick = cleanNick(field.value);
+      if (!nick) return this.hud.setNote("Use at least two letters or numbers.", true);
+      this.nick = nick;
+      this.naming = false;
+      localStorage.setItem(NICK_KEY, nick);
+      field.blur();
+      this.hud.setNote("");
+      this.sendNick();
+      this.render();
+    };
+    $("nickEdit").onclick = () => {
+      if (!this.staking) this.askNick();
+    };
     $("riskOk").onchange = () => {
       if (this.riskAccepted) this.hud.setNote("");
     };
     this.render();
     if (this.mode !== "demo") void this.openWallet();
+  }
+
+  sendNick() {
+    if (this.nick) this.conn.send({ t: "name", name: this.nick });
+  }
+
+  /** Opens the nickname field. */
+  askNick() {
+    this.naming = true;
+    this.render();
+    const field = $("nickIn") as HTMLInputElement;
+    field.value = this.nick;
+    field.focus();
   }
 
   /** Mainnet: ticked anew on every visit, before the first stake. */
@@ -126,8 +161,11 @@ export class Modes {
     const needWallet = this.onChain && !address;
     $("walletName").textContent = mode === "demo" ? "Demo wallet" : address ? `${address.slice(0, 4)}…${address.slice(-4)}` : "No wallet";
     $("disconnect").style.display = address ? "inline" : "none";
-    $("money").style.display = needWallet ? "none" : "block";
-    $("connect").style.display = needWallet && !closed ? "grid" : "none";
+    $("nick").style.display = this.naming ? "grid" : "none";
+    $("nickNow").style.display = this.naming ? "none" : "block";
+    $("nickName").textContent = this.nick;
+    $("money").style.display = needWallet || this.naming ? "none" : "block";
+    $("connect").style.display = needWallet && !closed && !this.naming ? "grid" : "none";
     this.hud.faucetLabel = mode === "demo" ? "Refill demo credits" : mode === "devnet" ? "Get 20 test USDC and a little SOL" : "";
     this.hud.playLabel = mode === "demo" ? "Play" : mode === "mainnet" ? "Stake real USDC" : "Stake and play";
     this.hud.renderLobby();

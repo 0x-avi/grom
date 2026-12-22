@@ -66,6 +66,9 @@ wss.on("connection", (ws, req) => {
         arena.sendAccount(client);
         arena.announceNames();
         break;
+      case "name":
+        arena.setNick(client, String(msg.name));
+        break;
       case "join":
         arena.join(client, msg.stake);
         break;

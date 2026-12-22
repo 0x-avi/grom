@@ -82,6 +82,7 @@ conn.onInit = (m) => {
   predictor.reset();
   pellets.clear();
   for (const p of m.pellets) pellets.set(p.id, p);
+  modes.sendNick();
   if (!modes.onChain) conn.send({ t: "hello", token: walletToken() });
 };
 
@@ -132,6 +133,7 @@ conn.onSnapshot = (m) => {
 };
 
 hud.onPlay = (stake) => {
+  if (!modes.nick) return modes.askNick();
   lastResult = undefined;
   if (modes.onChain) void modes.play(stake);
   else conn.send({ t: "join", stake });

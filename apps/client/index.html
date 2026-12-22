@@ -84,6 +84,13 @@
             <button data-mode="mainnet">Mainnet</button>
           </div>
           <div id="about"></div>
+          <form id="nick" autocomplete="off">
+            <label for="nickIn" class="heading caps">Choose a nickname</label>
+            <input id="nickIn" maxlength="16" placeholder="Nickname" spellcheck="false" autocapitalize="off" />
+            <button class="panel">Continue</button>
+            <p class="dim">This is the only name other players see. Your wallet address is never shown to them.</p>
+          </form>
+          <div id="nickNow">Playing as <strong id="nickName"></strong> <button id="nickEdit">Change</button></div>
           <div id="connect"></div>
           <div id="money">
             <div class="heading caps">Choose your stake</div>
