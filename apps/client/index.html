@@ -11,20 +11,55 @@
     <div id="app"></div>
 
     <!-- in the round -->
-    <div id="stats" class="hud box">
-      <h3>Your worm</h3>
-      <b class="big" id="bal">$0.00</b>
-      <div>Length <span id="len">0</span> · <span id="side">outer surface</span></div>
-      <div class="dim">Wallet <span id="walletSmall">$0.00</span> · ping <span id="ping">0</span> ms</div>
-      <div class="dim"><span id="arena"></span>players <span id="players">0</span> · bots <span id="bots">0</span> · <span id="fps">0</span> fps<span id="net" hidden></span></div>
+    <div id="game">
+      <div id="left" class="hud">
+        <header><img src="/ui/grom-small.svg" alt="GROM" /><div class="arena"><small>Arena</small><span id="arena">1</span></div></header>
+        <section class="glass pilot">
+          <div class="big">
+            <div><small>Worm cash</small><div class="money" id="bal">$0.00</div></div>
+            <div class="length"><small>Length</small><span id="len">0</span> <small class="unit">seg</small></div>
+          </div>
+          <div class="stat"><span class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7H3L17 3V7M3 7v13H21V7M21 11h-6v5h6" /></svg>Wallet</span><span class="money" id="walletSmall">$0.00</span></div>
+          <div class="stat"><span class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12H22M12 2Q3 12 12 22Q21 12 12 2" /></svg>Surface</span><span class="cyan" id="side">Outer</span></div>
+        </section>
+      </div>
+      <div id="top" class="hud">
+        <div id="exitbar" class="alert gold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M15 8H11a2 2 0 0 0 0 4h2a2 2 0 0 1 0 4H9M12 6v2M12 16v2" /></svg><span id="exitText"></span> · marked on every radar · <kbd>E</kbd> cancels <b id="exitLeft"></b><div class="bar"><div id="exitFill"></div></div></div>
+        <div id="hunt" class="alert gold" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M15 8H11a2 2 0 0 0 0 4h2a2 2 0 0 1 0 4H9M12 6v2M12 16v2" /></svg><span id="huntText"></span> <b id="huntLeft"></b></div>
+        <div id="feed" aria-live="polite"></div>
+      </div>
+      <section id="right" class="hud glass">
+        <button class="boardHead" id="openStandings" aria-label="Expand leaderboard"><span class="ro"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3H18V9a6 6 0 1 1-12 0ZM6 5H2Q2 12 7 12M18 5h4q0 7-5 7M12 15V21M7 21H17" /></svg>Top 10</span><span class="ro">View all <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H20V10M20 4L14 10M4 14V20H10M4 20L10 14" /></svg></span></button>
+        <div id="ten"></div>
+      </section>
+      <section id="radarBox" class="hud">
+        <canvas id="radar" aria-label="Radar centred on you"></canvas>
+        <div id="radarTip" hidden></div>
+        <div class="legend"><span><i class="dot cyan"></i>Outer</span><span><i class="dot inner cyan"></i>Inner</span><span class="gold"><i class="diamond"></i>Cashing out</span></div>
+      </section>
+      <section id="tele" class="hud glass" aria-label="Arena and network statistics">
+        <div class="cell"><small>Players</small><span id="players">0</span></div>
+        <div class="cell"><small>Bots</small><span id="bots">0</span></div>
+        <div class="cell"><small>Ping</small><span><span id="ping">0</span> ms</span></div>
+        <div class="cell"><small>FPS</small><span id="fps">0</span></div>
+        <div class="cell"><small>↑ Up</small><span><span id="netUp">0</span> KB/s</span></div>
+        <div class="cell"><small>↓ Down</small><span><span id="net">0</span> KB/s</span></div>
+      </section>
+      <div id="help" class="hud glass"><span><kbd>WASD</kbd> Steer</span><span><kbd>Space</kbd> Boost</span><span><kbd>E</kbd> Cash out</span><button id="mute"></button></div>
+      <div id="tag" class="hud">You <span class="money" id="tagCash"></span></div>
+      <div id="banner" class="hud"></div>
     </div>
-    <div id="board" class="hud box"><h3>Richest worms</h3><div id="rows"></div></div>
-    <canvas id="radar" class="hud"></canvas>
-    <div id="exitbar" class="hud box"><div class="t" id="exitText">Cashing out…</div><div class="bar"><div id="exitFill"></div></div><div class="dim">You are marked on everyone's radar. Survive. <kbd>E</kbd> cancels.</div></div>
-    <div id="feed" class="hud" aria-live="polite"></div>
-    <div id="banner" class="hud"></div>
     <div id="status" class="hud"></div>
-    <div id="help" class="hud"><kbd>WASD</kbd> steer <kbd>Space</kbd> boost <kbd>E</kbd> cash out <button id="mute"></button></div>
+
+    <!-- everyone in the arena -->
+    <div id="standings" class="cover" role="dialog" aria-label="Leaderboard" hidden>
+      <section class="glass sheet">
+        <div class="between"><div><small class="cyan">Live standings</small><h1>Leaderboard</h1></div><button id="closeStandings" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5L19 19M5 19L19 5" /></svg></button></div>
+        <div class="tabs"><button data-who="all"></button><button data-who="players"></button><button data-who="bots"></button></div>
+        <div class="full label"><span>#</span><span>Worm</span><span>Surface</span><span>Status</span><span>Cash</span></div>
+        <div class="scroll" id="everyone" tabindex="0"></div>
+      </section>
+    </div>
 
     <!-- lobby -->
     <div id="lobby" class="hud">
@@ -94,21 +129,25 @@
       </section>
     </div>
 
-    <!-- after a cash-out -->
-    <div id="victory" class="hud" role="dialog" aria-label="Cash-out complete">
+    <!-- after a round: cashed out, or dead -->
+    <div id="victory" class="cover" role="dialog" aria-label="Round over">
       <div id="coins" aria-hidden="true"></div>
-      <div id="winCard">
-        <h2>Cash-out complete</h2>
-        <b id="winAmount">$0.00</b>
-        <div id="winStats">
-          <div><b id="winGain"></b><span class="caps">vs. stake</span></div>
-          <div><b id="winTime"></b><span class="caps">survived</span></div>
-          <div><b id="winKills"></b><span class="caps">kills</span></div>
+      <section id="winCard" class="glass sheet result">
+        <span class="winIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3H18V9a6 6 0 1 1-12 0ZM6 5H2Q2 12 7 12M18 5h4q0 7-5 7M12 15V21M7 21H17" /></svg></span><span class="loseIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 16C-1 11 3 2 12 2S25 11 19 16L17 17V21H7V17ZM8 10a1.5 1.5 0 1 0 .01 0M16 10a1.5 1.5 0 1 0 .01 0M10 19v2m4-2v2" /></svg></span>
+        <small id="winWhere"></small>
+        <h1 id="winTitle">Victory</h1>
+        <div id="winText"></div>
+        <div class="amount"><small id="winLabel">Cashed out</small><span class="money" id="winAmount">$0.00</span><span id="winGain"></span></div>
+        <div class="details">
+          <div><small>Rank</small><span id="winRank"></span></div>
+          <div><small>Length</small><span id="winLen"></span></div>
+          <div><small>Survived</small><span id="winTime"></span></div>
+          <div><small>Kills</small><span id="winKills"></span></div>
+          <div><small>Wallet</small><span class="money" id="winWallet"></span></div>
         </div>
         <div id="winNote" role="status"></div>
-        <button id="again" class="panel primary"><i></i>Play again</button>
-        <button id="toLobby">Lobby</button>
-      </div>
+        <div class="ro"><button id="again" class="btn">Play again</button><button id="toLobby" class="btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4L11 5M4 12L11 19" /></svg>Lobby</button></div>
+      </section>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

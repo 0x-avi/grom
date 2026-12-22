@@ -2,6 +2,13 @@ const MUTE_KEY = "hollow-muted";
 /** Everything goes through this, so the game stays in the background. */
 const VOLUME = 0.24;
 const MUSIC_VOLUME = 0.32;
+/** Parts of the title track used during rounds (seconds). The track gets louder as it goes, so later parts are turned down to match. */
+const SECTIONS = [
+  { from: 10, to: 57, volume: 0.17 },
+  { from: 60, to: 110, volume: 0.14 },
+  { from: 112, to: 163, volume: 0.13 },
+  { from: 165, to: 228, volume: 0.105 },
+];
 
 /** Dark placeholder sounds made in code with Web Audio, all ringing in a big stone space, plus the menu music. */
 export class Sfx {
@@ -12,6 +19,8 @@ export class Sfx {
   private rumble: GainNode | null = null;
   private track: HTMLAudioElement | null = null;
   private starting = false;
+  private playingFor: "menu" | "round" | null = null;
+  private section: (typeof SECTIONS)[number] | null = null;
   private lastEat = 0;
   private streak = 0;
 
@@ -167,22 +176,34 @@ export class Sfx {
     [146.8, 174.6, 220, 293.7].forEach((f, i) => this.tone("triangle", f, f, i * 0.2, 2.6 - i * 0.2, 0.3 - i * 0.04));
   }
 
-  /** Menu music: fades in behind the lobby and out when a round starts. Call every frame. */
-  music(inMenu: boolean, dt: number) {
+  /**
+   * The title track: from the top in the lobby, and in a round one section of it after another, in
+   * random order and quieter, so the game's own sounds stay on top. Call every frame.
+   */
+  music(where: "menu" | "round", dt: number) {
     if (!this.ctx) return; // nothing may play before the first click or key press
-    const want = inMenu && !this.muted ? MUSIC_VOLUME : 0;
-    if (want && !this.track) {
+    if (!this.track) {
       this.track = new Audio("/ui/menu.m4a");
       this.track.loop = true;
       this.track.volume = 0;
     }
     const t = this.track;
-    if (!t) return;
+    const part = this.section;
+    // Time to move on: the scene changed, or this section is about to end.
+    const leave = where !== this.playingFor || (where === "round" && !!part && t.currentTime > part.to - 2.5);
+    if (leave && (t.volume < 0.01 || t.paused)) {
+      this.playingFor = where;
+      const others = SECTIONS.filter((s) => s !== part);
+      this.section = where === "round" ? others[Math.floor(Math.random() * others.length)] : null;
+      t.currentTime = this.section?.from ?? 0;
+    }
+    const level = where === "menu" ? MUSIC_VOLUME : (this.section?.volume ?? 0);
+    const want = leave || this.muted ? 0 : level;
     if (want && t.paused && !this.starting) {
       this.starting = true;
       t.play().catch(() => {}).finally(() => (this.starting = false));
     }
     t.volume = Math.max(0, Math.min(1, t.volume + (want - t.volume) * (1 - Math.exp(-dt * (want ? 1.2 : 3)))));
-    if (!want && t.volume < 0.004 && !t.paused) t.pause();
+    if (this.muted && t.volume < 0.004 && !t.paused) t.pause();
   }
 }

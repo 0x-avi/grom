@@ -26,6 +26,8 @@ export class Connection {
   private pinger: ReturnType<typeof setInterval> | undefined;
   /** Bytes received in the last second, for the HUD. */
   bytesPerSec = 0;
+  sentPerSec = 0;
+  private sentWindow = 0;
   private bytesWindow = 0;
   private windowStart = performance.now();
 
@@ -76,13 +78,17 @@ export class Connection {
     const now = performance.now();
     if (now - this.windowStart >= 1000) {
       this.bytesPerSec = (this.bytesWindow * 1000) / (now - this.windowStart);
-      this.bytesWindow = 0;
+      this.sentPerSec = (this.sentWindow * 1000) / (now - this.windowStart);
+      this.bytesWindow = this.sentWindow = 0;
       this.windowStart = now;
     }
   }
 
   send(msg: ClientMessage) {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    const text = JSON.stringify(msg);
+    this.sentWindow += text.length;
+    this.ws.send(text);
   }
 }
 

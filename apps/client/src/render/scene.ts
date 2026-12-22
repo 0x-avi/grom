@@ -72,6 +72,13 @@ export function createStage(container: HTMLElement) {
     sun.target.position.copy(chase.target);
   }
 
+  /** Screen position just above a worm's head, in page pixels. */
+  function above(head: THREE.Vector3, r: number) {
+    camera.updateMatrixWorld();
+    const p = head.clone().addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion), r * 2.6).project(camera);
+    return p.z < 1 ? { x: ((p.x + 1) / 2) * window.innerWidth, y: ((1 - p.y) / 2) * window.innerHeight } : null;
+  }
+
   /** The lobby's view: the whole planet turning slowly on the right, clear of the menu. */
   function lobbyCamera(seconds: number) {
     const phone = window.innerWidth <= 720;
@@ -96,7 +103,7 @@ export function createStage(container: HTMLElement) {
     sun.target.position.set(0, 0, 0);
   }
 
-  return { renderer, scene, camera, lobbyCamera, renderSky, controlUp, followCamera, snapCamera, screenToWorld, frame };
+  return { renderer, scene, camera, above, lobbyCamera, renderSky, controlUp, followCamera, snapCamera, screenToWorld, frame };
 }
 
 function makeAtmosphere(): THREE.Mesh {

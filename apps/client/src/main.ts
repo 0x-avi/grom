@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ASHFALL_HOLES, radiusFor, type Hole, type Ledger, type NetPellet, type NetWorm } from "@worm/sim";
+import { ASHFALL_HOLES, CONFIG, radiusFor, type Hole, type Ledger, type NetPellet, type NetWorm } from "@worm/sim";
 import { Hud, setNames, usd, wormLabel } from "./hud";
 import { Input } from "./input";
 import { Connection } from "./net/connection";
@@ -56,6 +56,7 @@ showMute();
 
 /** This round so far, for the victory screen. */
 let round = { stake: 0, startedAt: 0, kills: 0 };
+const ended = () => ({ stake: round.stake, seconds: (performance.now() - round.startedAt) / 1000, kills: round.kills });
 let lastMass = 0;
 
 let wasFull = false;
@@ -108,7 +109,8 @@ conn.onSnapshot = (m) => {
   for (const d of m.deaths) {
     hud.killFeed(d.victimId, d.killerId, d.mass, myId);
     if (d.victimId === myId) {
-      lastResult = { kind: "lose", text: d.killerId ? `${wormLabel(d.killerId)} killed you. ${usd(d.mass)} spilled where you died.` : `You died. ${usd(d.mass)} spilled.` };
+      lastResult = undefined;
+      hud.showEnd({ ...ended(), won: false, cents: d.mass, text: d.killerId ? `You ran into ${wormLabel(d.killerId)}. Your cash scattered where you died.` : "You died. Your cash scattered." });
       sfx.death();
     } else if (d.killerId === myId) {
       round.kills++;
@@ -118,9 +120,9 @@ conn.onSnapshot = (m) => {
   for (const e of m.exits) {
     if (e.wormId === myId) {
       lastResult = undefined;
-      hud.showVictory({ payout: e.payout, stake: round.stake, seconds: (performance.now() - round.startedAt) / 1000, kills: round.kills });
+      hud.showEnd({ ...ended(), won: true, cents: e.payout, text: `You survived the ${CONFIG.exitSeconds}-second cash-out.` });
       sfx.victory();
-    } else hud.feed(`${wormLabel(e.wormId)} escaped with ${usd(e.payout)}`);
+    } else hud.feed(`${wormLabel(e.wormId)} escaped with ${usd(e.payout)}`, true);
   }
   const mine = m.worms.find((w) => w.id === myId);
   if (mine?.alive) {
@@ -192,6 +194,8 @@ function frame(now: number) {
   const alive = !!me?.alive && me.segments.length > 0 && !me.far;
 
   if (input.consumePressed("KeyM")) toggleMute();
+  if (input.consumePressed("KeyL") && alive) hud.toggleStandings();
+  if (input.consumePressed("Escape")) hud.toggleStandings(false);
   if (input.consumePressed("Enter")) {
     if (hud.victoryShown) playAgain();
     else if (hud.lobbyShown) hud.onPlay(hud.stake);
@@ -205,17 +209,19 @@ function frame(now: number) {
     if (!wasAlive) stage.snapCamera(headVec, new THREE.Vector3(me!.heading.x, me!.heading.y, me!.heading.z));
     stage.followCamera(headVec, radiusFor(me!.mass), dt, me!.heading);
     sendInput(now);
+    hud.tag(stage.above(headVec, radiusFor(me!.mass)));
   } else {
+    hud.tag(null);
     stage.lobbyCamera(time);
   }
   wasAlive = alive;
   sfx.boost(alive && me!.boosting);
-  sfx.music(hud.lobbyShown, dt);
+  sfx.music(hud.lobbyShown ? "menu" : "round", dt);
 
   wormRenderer.update(worms, time, stage.camera.position);
   pelletRenderer.update(pellets.values(), time);
-  hud.update(me, worms, myId, { bps: conn.bytesPerSec, rtt: conn.rtt }, ledger, dt);
-  radar.draw(stage.frame(), worms, holes, myId, time);
+  hud.update(me, worms, myId, { bps: conn.bytesPerSec, up: conn.sentPerSec, rtt: conn.rtt }, ledger, dt);
+  if (alive) radar.draw(stage.frame(), worms, holes, myId, time);
   stage.renderSky(now / 1000);
   stage.renderer.render(stage.scene, stage.camera);
   requestAnimationFrame(frame);
