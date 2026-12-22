@@ -2,25 +2,21 @@ const MUTE_KEY = "hollow-muted";
 /** Everything goes through this, so the game stays in the background. */
 const VOLUME = 0.24;
 const MUSIC_VOLUME = 0.32;
-/** Parts of the title track used during rounds (seconds). The track gets louder as it goes, so later parts are turned down to match. */
-const SECTIONS = [
-  { from: 10, to: 57, volume: 0.17 },
-  { from: 60, to: 110, volume: 0.14 },
-  { from: 112, to: 163, volume: 0.13 },
-  { from: 165, to: 228, volume: 0.105 },
-];
+/** Loudest each track gets. The round's sits well under the game's own sounds. */
+const TRACKS = {
+  menu: { url: "/ui/menu.m4a", volume: MUSIC_VOLUME },
+  round: { url: "/ui/round.m4a", volume: 0.13 },
+};
+type Track = keyof typeof TRACKS;
 
-/** Dark placeholder sounds made in code with Web Audio, all ringing in a big stone space, plus the menu music. */
+/** Dark placeholder sounds made in code with Web Audio, all ringing in a big stone space, plus the music. */
 export class Sfx {
   muted = localStorage.getItem(MUTE_KEY) === "1";
   private ctx: AudioContext | null = null;
   private out!: GainNode;
   private noise!: AudioBuffer;
   private rumble: GainNode | null = null;
-  private track: HTMLAudioElement | null = null;
-  private starting = false;
-  private playingFor: "menu" | "round" | null = null;
-  private section: (typeof SECTIONS)[number] | null = null;
+  private tracks: Partial<Record<Track, { audio: HTMLAudioElement; starting: boolean }>> = {};
   private lastEat = 0;
   private streak = 0;
 
@@ -176,34 +172,30 @@ export class Sfx {
     [146.8, 174.6, 220, 293.7].forEach((f, i) => this.tone("triangle", f, f, i * 0.2, 2.6 - i * 0.2, 0.3 - i * 0.04));
   }
 
-  /**
-   * The title track: from the top in the lobby, and in a round one section of it after another, in
-   * random order and quieter, so the game's own sounds stay on top. Call every frame.
-   */
-  music(where: "menu" | "round", dt: number) {
+  /** The title track in the lobby and the arena track in a round, fading from one to the other. Call every frame. */
+  music(where: Track, dt: number) {
     if (!this.ctx) return; // nothing may play before the first click or key press
-    if (!this.track) {
-      this.track = new Audio("/ui/menu.m4a");
-      this.track.loop = true;
-      this.track.volume = 0;
+    for (const name of ["menu", "round"] as const) {
+      const on = name === where && !this.muted;
+      let t = this.tracks[name];
+      if (!t) {
+        if (!on) continue; // each track is downloaded only when it's first needed
+        const audio = new Audio(TRACKS[name].url);
+        audio.loop = true;
+        audio.volume = 0;
+        t = this.tracks[name] = { audio, starting: false };
+      }
+      const { audio } = t;
+      if (on && audio.paused && !t.starting) {
+        const track = t;
+        // The title track starts over each time; the arena one carries on, so short rounds don't always hear the opening.
+        if (name === "menu") audio.currentTime = 0;
+        track.starting = true;
+        audio.play().catch(() => {}).finally(() => (track.starting = false));
+      }
+      const want = on ? TRACKS[name].volume : 0;
+      audio.volume = Math.max(0, Math.min(1, audio.volume + (want - audio.volume) * (1 - Math.exp(-dt * (on ? 1.2 : 3)))));
+      if (!on && audio.volume < 0.004 && !audio.paused) audio.pause();
     }
-    const t = this.track;
-    const part = this.section;
-    // Time to move on: the scene changed, or this section is about to end.
-    const leave = where !== this.playingFor || (where === "round" && !!part && t.currentTime > part.to - 2.5);
-    if (leave && (t.volume < 0.01 || t.paused)) {
-      this.playingFor = where;
-      const others = SECTIONS.filter((s) => s !== part);
-      this.section = where === "round" ? others[Math.floor(Math.random() * others.length)] : null;
-      t.currentTime = this.section?.from ?? 0;
-    }
-    const level = where === "menu" ? MUSIC_VOLUME : (this.section?.volume ?? 0);
-    const want = leave || this.muted ? 0 : level;
-    if (want && t.paused && !this.starting) {
-      this.starting = true;
-      t.play().catch(() => {}).finally(() => (this.starting = false));
-    }
-    t.volume = Math.max(0, Math.min(1, t.volume + (want - t.volume) * (1 - Math.exp(-dt * (want ? 1.2 : 3)))));
-    if (this.muted && t.volume < 0.004 && !t.paused) t.pause();
   }
 }

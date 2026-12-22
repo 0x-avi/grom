@@ -132,6 +132,23 @@ function lipCushion(n: Vec3): number {
   return 0;
 }
 
+/** How far from a crater's lip worms begin to lift off. */
+const GLIDE_REACH = 75;
+
+/** 0 on open ground, rising smoothly to 1 at a crater's lip and all the way down its wall. */
+export function glideAt(p: Vec3): number {
+  const r = Math.hypot(p.x, p.y, p.z) || 1;
+  const n = { x: p.x / r, y: p.y / r, z: p.z / r };
+  let g = 0;
+  for (const h of ASHFALL_HOLES) {
+    if (dot(n, h.dir) < 0.9) continue;
+    const { dist, angle } = holeCoords(h, n);
+    const t = Math.max(0, Math.min(1, 1 - (dist - wallAt(h, angle) - LIP) / GLIDE_REACH));
+    g = Math.max(g, t * t * (3 - 2 * t));
+  }
+  return g;
+}
+
 /** Moves a game position onto the visible rock; `ball` is the radius of what rests there. */
 export function toGround(p: Vec3, out: { x: number; y: number; z: number }, ball = 0) {
   const r = Math.hypot(p.x, p.y, p.z) || 1;

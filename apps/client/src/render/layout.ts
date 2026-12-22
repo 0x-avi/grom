@@ -1,22 +1,26 @@
 import * as THREE from "three";
 import { ASHFALL_HOLES, CONFIG, rockDistance, segmentTaper, surfaceUp, type Vec3 } from "@worm/sim";
-import { toGround } from "./ground";
+import { glideAt, toGround } from "./ground";
 
 /** Pieces this close along the body overlap by design; only farther ones can cross over each other. */
 const NEIGHBOURS = 8;
 /** Tallest pile of its own body a worm climbs, in body radii. */
 const MAX_STACK = 3.4;
+/** How high worms glide over a crater's lip and wall, in body radii. */
+const GLIDE_HEIGHT = 0.6;
 
 /** Works out where each piece of a worm is drawn: on the real rock, climbing over its own body. */
 export class BodyLayout {
   readonly ground: Vec3[] = [];
   readonly ups: THREE.Vector3[] = [];
+  /** 0 to 1 per piece: how much it's gliding (near and inside craters). */
+  readonly glide = new Float32Array(CONFIG.maxSegments + 1);
   private lift = new Float32Array(CONFIG.maxSegments + 1);
   private rawLift = new Float32Array(CONFIG.maxSegments + 1);
 
   /** Fills `ground` (where each piece touches down) and `ups` for the first segs.length pieces. */
   place(segs: Vec3[], r: number) {
-    const { ground, ups, lift } = this;
+    const { ground, ups, lift, glide } = this;
     while (ground.length < segs.length) {
       ground.push({ x: 0, y: 0, z: 0 });
       ups.push(new THREE.Vector3());
@@ -25,8 +29,10 @@ export class BodyLayout {
       toGround(segs[i], ground[i], r * segmentTaper(i, segs.length));
       const u = surfaceUp(ASHFALL_HOLES, segs[i]);
       ups[i].set(u.x, u.y, u.z);
+      glide[i] = glideAt(segs[i]);
     }
     this.stack(segs.length, r);
+    for (let i = 0; i < segs.length; i++) lift[i] += glide[i] * GLIDE_HEIGHT * r * segmentTaper(i, segs.length);
     for (let i = 0; i < segs.length; i++) if (lift[i] > 0) lift[i] = this.room(i, r * segmentTaper(i, segs.length), lift[i]);
     for (let i = 0; i < segs.length; i++) {
       ground[i].x += ups[i].x * lift[i];

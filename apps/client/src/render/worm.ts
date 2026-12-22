@@ -23,6 +23,21 @@ const WIND_DELAY = 0.14;
  */
 const WIND_GAIN = 2.2;
 const SWELL = 0.07;
+/** The model's poses, in morph-target order: 0 and 1 are Eat's (head) or Wind's (body), then these two. */
+const STREAMLINE = 2;
+const FLOAT = 3;
+/** Wind trails round a boosting worm: lines per worm, pieces they cover, and room for everyone's. */
+const STRANDS = 3;
+const TRAIL_PIECES = 60;
+const TRAIL_VERTS = 2 * STRANDS * TRAIL_PIECES * 20;
+
+/** Boost and Glide, layered on the body's own motion; `boost` and `glide` run 0 to 1. The flutter rolls toward the tail. */
+function flightPose(out: number[], time: number, i: number, boost: number, glide: number) {
+  const phase = ((time - 0.029 * i) * Math.PI * 2) / 0.6;
+  const rest = Math.max(0, 1 - out[0] - out[1]); // a bite wins over both
+  out[STREAMLINE] = rest * boost * (0.89 + 0.075 * Math.cos(2 * phase) + 0.035 * Math.cos(5 * phase));
+  out[FLOAT] = rest * (1 - boost) * glide * (0.94 + 0.06 * Math.cos(phase * 0.5));
+}
 /** Hue of the model's own pink, so heads can be shifted to each worm's hue. */
 const BASE_HUE = 0.94;
 
@@ -140,7 +155,13 @@ export class WormRenderer {
   private lastUp = new THREE.Vector3(0, 1, 0);
   private lastFwd = new THREE.Vector3(1, 0, 0);
   private layout = new BodyLayout();
-  private weights = [0, 0];
+  private weights = [0, 0, 0, 0];
+  /** 0 to 1 per worm, eased, so boosting starts and stops smoothly. */
+  private boosts = new Map<number, number>();
+  private trails: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+  private trailVerts = 0;
+  private a = new THREE.Vector3();
+  private b = new THREE.Vector3();
   /** Stand-in object whose morph weights InstancedMesh.setMorphAt copies. */
   private morphProbe = new THREE.Mesh();
   private lastTime = 0;
@@ -157,6 +178,11 @@ export class WormRenderer {
     this.body.frustumCulled = false;
     scene.add(this.body);
     this.morphProbe.morphTargetInfluences = this.weights;
+    const lines = new THREE.BufferGeometry();
+    for (const name of ["position", "color"]) lines.setAttribute(name, new THREE.BufferAttribute(new Float32Array(TRAIL_VERTS * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    this.trails = new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.trails.frustumCulled = false;
+    scene.add(this.trails);
 
     const base = import.meta.env.BASE_URL;
     loadModel(`${base}models/riftworm-segment.glb`)
@@ -215,12 +241,46 @@ export class WormRenderer {
     this.q.setFromRotationMatrix(this.m);
   }
 
+  /** Wind streaming back over a boosting worm: glowing lines that hug the body, with bright pulses running to the tail. */
+  private trail(count: number, r: number, boost: number, time: number) {
+    const { ground, ups } = this.layout;
+    const pieces = Math.min(count - 1, TRAIL_PIECES);
+    if (pieces < 2) return;
+    const pos = this.trails.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const rgb = this.trails.geometry.getAttribute("color") as THREE.BufferAttribute;
+    for (let k = -1; k <= 1; k++) {
+      let was = 0;
+      for (let i = 0; i <= pieces; i++) {
+        const g = ground[i];
+        const near = ground[i ? i - 1 : 1];
+        const ri = r * segmentTaper(i, count);
+        const angle = k * 1.03 + 0.055 * Math.sin(i - time * 12 + k);
+        const out = ri * (1.29 + 0.05 * Math.cos(i * 1.5 - time * 9));
+        this.fx.set(near.x - g.x, near.y - g.y, near.z - g.z).multiplyScalar(i ? 1 : -1);
+        this.fz.crossVectors(this.fx, ups[i]).normalize();
+        this.b.set(g.x, g.y, g.z).addScaledVector(ups[i], ri + Math.cos(angle) * out).addScaledVector(this.fz, Math.sin(angle) * out);
+        const power = boost * Math.sin((Math.PI * i) / pieces) * (0.07 + 0.86 * Math.max(0, Math.cos(i * 0.9 - time * 16 + k * 2)) ** 3);
+        if (i && this.trailVerts + 2 <= TRAIL_VERTS) {
+          const v = this.trailVerts;
+          pos.setXYZ(v, this.a.x, this.a.y, this.a.z);
+          pos.setXYZ(v + 1, this.b.x, this.b.y, this.b.z);
+          rgb.setXYZ(v, was * (k ? 0.48 : 1), was * (k ? 0.9 : 0.54), was);
+          rgb.setXYZ(v + 1, power * (k ? 0.48 : 1), power * (k ? 0.9 : 0.54), power);
+          this.trailVerts += 2;
+        }
+        was = power;
+        this.a.copy(this.b);
+      }
+    }
+  }
+
   update(worms: Iterable<RenderWorm>, time: number, eye: THREE.Vector3) {
     const dt = Math.max(0, Math.min(0.1, time - this.lastTime));
     this.lastTime = time;
     let n = 0;
     const seen = new Set<number>();
     const wind = this.wind;
+    this.trailVerts = 0;
     for (const w of worms) {
       if (!w.alive || w.far || !w.segments.length) continue;
       seen.add(w.id);
@@ -229,7 +289,11 @@ export class WormRenderer {
       // The wave runs faster while boosting.
       const windTime = time * (w.boosting ? 2 : 1);
       this.layout.place(segs, r);
-      const { ground: gp, ups } = this.layout;
+      const { ground: gp, ups, glide } = this.layout;
+      let boost = this.boosts.get(w.id) ?? 0;
+      boost += ((w.boosting ? 1 : 0) - boost) * (1 - Math.exp(-dt * 9));
+      this.boosts.set(w.id, boost);
+      if (boost > 0.015) this.trail(segs.length, r, boost, time);
       this.lastUp.copy(ups[segs.length - 1]);
       // Draw tail → head so pieces nearer the head render on top where they overlap.
       for (let i = segs.length - 1; i >= 1 && n < MAX_SEGMENTS; i--) {
@@ -251,7 +315,14 @@ export class WormRenderer {
         this.body.setMatrixAt(n, this.m);
         if (wind) {
           wind.sample(phase, this.weights);
-          for (let k = 0; k < this.weights.length; k++) this.weights[k] *= WIND_GAIN;
+          // The idle sway gives way to flying.
+          const calm = (1 - boost) * (1 - glide[i]);
+          for (let k = 0; k < STREAMLINE; k++) this.weights[k] *= WIND_GAIN * calm;
+          const [sweep, relax] = this.weights;
+          this.weights[0] = this.weights[1] = 0;
+          flightPose(this.weights, time, i, boost, glide[i]);
+          this.weights[0] = sweep;
+          this.weights[1] = relax;
           this.body.setMorphAt(n, this.morphProbe);
         }
         // Each player's colour, in slight bands; boost makes the body pulse brighter.
@@ -290,6 +361,7 @@ export class WormRenderer {
           head.bite += dt;
           if (head.bite > eat.duration) head.bite = -1;
         } else this.weights.fill(0);
+        flightPose(this.weights, time, 0, boost, glide[0]);
         for (let k = 0; k < infl.length; k++) infl[k] = this.weights[k] ?? 0;
         const mat = mesh.material as THREE.MeshStandardMaterial;
         mat.emissiveIntensity = w.exiting ? 0.35 + 0.25 * Math.sin(time * 6) : w.boosting ? 0.15 : 0;
@@ -310,9 +382,12 @@ export class WormRenderer {
         beam.scale.set(r * 0.9 * pulse, 700, r * 0.9 * pulse);
       } else if (beam) beam.visible = false;
     }
+    for (const id of this.boosts.keys()) if (!seen.has(id)) this.boosts.delete(id);
     for (const [id, h] of this.heads) if (!seen.has(id)) h.mesh.visible = false;
     for (const [id, b] of this.beams) if (!seen.has(id)) b.visible = false;
 
+    this.trails.geometry.setDrawRange(0, this.trailVerts);
+    for (const name of ["position", "color"]) this.trails.geometry.getAttribute(name).needsUpdate = this.trailVerts > 0;
     this.body.count = n;
     this.body.instanceMatrix.needsUpdate = true;
     if (this.body.instanceColor) this.body.instanceColor.needsUpdate = true;
