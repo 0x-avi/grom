@@ -9,9 +9,7 @@ import { Radar } from "./radar";
 import { PelletRenderer } from "./render/pellets";
 import { createStage } from "./render/scene";
 import { WormRenderer } from "./render/worm";
-import { loadGround } from "./render/ground";
 
-loadGround().catch((e) => console.warn("ground heights failed to load; drawing on the sphere", e));
 const stage = createStage(document.getElementById("app")!);
 const wormRenderer = new WormRenderer(stage.scene);
 const pelletRenderer = new PelletRenderer(stage.scene);
@@ -41,13 +39,21 @@ let lastResult: { kind: "win" | "lose"; text: string } | undefined;
 const pellets = new Map<number, NetPellet>();
 const conn = new Connection(defaultServerUrl());
 
-conn.onStatus = (s) => hud.setStatus(s === "open" ? "" : s === "connecting" ? "connecting to server…" : "disconnected — retrying…");
+let wasFull = false;
+conn.onStatus = (s) => {
+  if (s === "full") wasFull = true;
+  // While waiting for a seat, keep saying so instead of flickering through each retry.
+  if (wasFull && s !== "closed") return hud.setStatus("all arenas are full — waiting for a seat…");
+  hud.setStatus(s === "open" ? "" : s === "connecting" ? "connecting to server…" : "disconnected — retrying…");
+};
 
 conn.onInit = (m) => {
   myId = m.yourId;
+  wasFull = false;
+  hud.setStatus("");
+  hud.setArena(m.arena);
   // The server's holes are the Ashfall openings; use their exact rim shapes for prediction.
   holes = m.holes.length === ASHFALL_HOLES.length ? ASHFALL_HOLES : m.holes;
-  stage.setHoles(m.holes);
   interp.reset();
   predictor.reset();
   pellets.clear();
@@ -97,18 +103,19 @@ function sendInput(now: number) {
   currentTarget = s.dx === 0 && s.dy === 0 ? null : stage.screenToWorld(s.dx, s.dy);
   currentBoost = s.boost;
   const d = currentTarget;
+  const up = stage.controlUp();
   const msg = {
     t: "input" as const,
     d: d ? ([+d.x.toFixed(4), +d.y.toFixed(4), +d.z.toFixed(4)] as [number, number, number]) : null,
     b: s.boost,
-    // Which surface the camera is on, so the server can read the keys in the right frame mid-crossing.
-    s: stage.cameraSide(),
+    // The ground's "up" where you aimed, so the server can carry the direction over a crater lip.
+    u: [+up.x.toFixed(3), +up.y.toFixed(3), +up.z.toFixed(3)] as [number, number, number],
   };
   const key = JSON.stringify(msg);
   // Send on change, or as a keep-alive every 250 ms. Camera motion changes `d`, so cap at ~30 Hz.
   if ((key !== lastSent && now - lastSentAt > 1000 / 30) || now - lastSentAt > 250) {
     conn.send(msg);
-    predictor.recordInput(now, d ? { x: d.x, y: d.y, z: d.z } : null, s.boost, msg.s);
+    predictor.recordInput(now, d ? { x: d.x, y: d.y, z: d.z } : null, s.boost, up);
     lastSent = key;
     lastSentAt = now;
   }
@@ -130,7 +137,7 @@ function frame(now: number) {
   // Others are drawn ~100 ms + half a ping in the past; bring them to the moment your input lands.
   if (playing) worms = extrapolator.apply(worms, myId, (conn.rtt + interp.delayMs) / 1000, holes, now);
   // Your own worm: predicted ahead from the newest server state, so steering responds instantly.
-  const predicted = predictor.predict(now, conn.rtt, currentTarget, currentBoost, holes, dt, stage.cameraSide());
+  const predicted = predictor.predict(now, conn.rtt, currentTarget, currentBoost, holes, dt, stage.controlUp());
   if (predicted) worms = worms.map((w) => (w.id === myId ? predicted : w));
   const me: NetWorm | undefined = worms.find((w) => w.id === myId);
   const alive = !!me?.alive && me.segments.length > 0 && !me.far;
@@ -143,7 +150,7 @@ function frame(now: number) {
     const h = me!.segments[0];
     headVec.set(h.x, h.y, h.z);
     if (!wasAlive) stage.snapCamera(headVec, new THREE.Vector3(me!.heading.x, me!.heading.y, me!.heading.z));
-    stage.followCamera(headVec, radiusFor(me!.mass), dt);
+    stage.followCamera(headVec, radiusFor(me!.mass), dt, me!.heading);
     sendInput(now);
   } else {
     // Lobby / dead: drift along behind the richest worm so the planet stays alive behind the menu.
@@ -157,7 +164,7 @@ function frame(now: number) {
     }
     if (target) {
       const h = target.segments[0];
-      stage.followCamera(headVec.set(h.x, h.y, h.z), radiusFor(target.mass) + 12, dt);
+      stage.followCamera(headVec.set(h.x, h.y, h.z), radiusFor(target.mass) + 12, dt, target.heading);
     }
   }
   wasAlive = alive;

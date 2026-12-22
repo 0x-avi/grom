@@ -1,18 +1,19 @@
 import { CONFIG, INNER_RADIUS, OUTER_RADIUS } from "./config";
 import { PelletField, type Pellet } from "./pellets";
 import { ASHFALL_HOLES } from "./ashfall";
-import { holeAt, pushOutOfHoles, type Hole } from "./planet";
+import { holeAt, pushOutOfHoles, snapToSurface, type Hole } from "./planet";
 import { createRng, type Rng } from "./rng";
+import { craterAt } from "./surface";
 import { SegmentGrid } from "./segments";
 import { cross, dot, normalize, scale, add, type Vec3 } from "./vec3";
-import { createWorm, moveWorm, radiusFor, type Worm, type WormInput } from "./worm";
+import { createWorm, lengthFor, moveWorm, radiusFor, type Worm, type WormInput } from "./worm";
 
 export type DeathCause = "collision" | "debug" | "disconnect";
 
 export type WorldEvent =
   | { type: "eat"; wormId: number; value: number; pos: Vec3 }
   | { type: "death"; wormId: number; killerId: number; cause: DeathCause; mass: number; pos: Vec3 }
-  | { type: "tunnel"; wormId: number; holeIndex: number }
+  | { type: "tunnel"; wormId: number; side: 1 | -1 }
   | { type: "exit"; wormId: number; payout: number };
 
 export interface World {
@@ -68,10 +69,10 @@ export function randomUnit(rng: Rng): Vec3 {
 }
 
 /** Uniformly random unit vector that is not over a hole (with a margin). */
-function randomSolidUnit(world: World, margin = 1.3): Vec3 {
+function randomSolidUnit(world: World, margin = 20): Vec3 {
   for (;;) {
     const u = randomUnit(world.rng);
-    if (world.holes.every((h) => dot(u, h.dir) < Math.cos(h.angle * margin))) return u;
+    if (craterAt(world.holes, u, margin) < 0) return u;
   }
 }
 
@@ -88,7 +89,8 @@ function jitterOnSurface(rng: Rng, p: Vec3, radius: number): Vec3 {
 
 /** Add a pellet on the nearer surface, nudged off any hole so nothing floats over a tunnel. */
 export function dropPellet(world: World, at: Vec3, value: number, hue: number, ownerId = 0, lockedUntilTick = 0): Pellet {
-  const p = pushOutOfHoles(world.holes, at);
+  // Snap to the nearer surface first: a point from a body in a tunnel would otherwise float there.
+  const p = pushOutOfHoles(world.holes, snapToSurface({ ...at }));
   return world.pellets.add(p.x, p.y, p.z, value, hue, ownerId, lockedUntilTick);
 }
 
@@ -163,18 +165,37 @@ export function ledgerError(world: World): number {
   return world.vault - held;
 }
 
-/** Spawn on the outer surface, away from holes and other bodies (best of a few random tries). */
+/** How far ahead of a new worm must be clear, so nobody dies before they have taken the controls. */
+const SPAWN_AHEAD = CONFIG.baseSpeed * 1.5;
+
+/** Is there room for a new worm's whole body and the stretch it is about to crawl? */
+function spawnIsClear(world: World, id: number, pos: Vec3, heading: Vec3, bodyLength: number, clearance: number): boolean {
+  const stepLen = clearance / 2;
+  for (let d = -bodyLength; d <= SPAWN_AHEAD; d += stepLen) {
+    const a = d / OUTER_RADIUS;
+    const n = normalize(add(scale(pos, Math.cos(a)), scale(heading, Math.sin(a))));
+    if (holeAt(world.holes, n) >= 0) return false;
+    const p = scale(n, OUTER_RADIUS);
+    if (world.bodies.anyNear(p.x, p.y, p.z, clearance, id)) return false;
+  }
+  return true;
+}
+
+/** Spawn on the outer surface with a clear body and a clear run ahead (best effort when crowded). */
 export function spawnWorm(world: World, id: number, mass: number = CONFIG.startMass, mint = true): Worm {
   if (mint) world.vault += mass; // test / free spawns create their money
   const { rng } = world;
   world.bodies.rebuild(world.worms.values());
-  let pos = randomSolidUnit(world, 3);
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const p = scale(pos, OUTER_RADIUS);
-    if (!world.bodies.anyNear(p.x, p.y, p.z, CONFIG.spawnClearance, id)) break;
-    pos = randomSolidUnit(world, 3);
+  const bodyLength = lengthFor(mass);
+  let pos = randomSolidUnit(world);
+  let heading = normalize(cross(pos, randomUnit(rng))); // any tangent direction
+  const tries = 200;
+  for (let attempt = 0; attempt < tries; attempt++) {
+    // Ask for less room the longer it takes, so a crowded planet still gets its best available spot.
+    if (spawnIsClear(world, id, pos, heading, bodyLength, CONFIG.spawnClearance * (1 - (0.7 * attempt) / tries))) break;
+    pos = randomSolidUnit(world);
+    heading = normalize(cross(pos, randomUnit(rng)));
   }
-  const heading = cross(pos, randomUnit(rng)); // any tangent direction
   const worm = createWorm(id, pos, heading, mass, rng.next());
   world.worms.set(id, worm);
   return worm;
@@ -193,7 +214,7 @@ export function step(world: World, dt: number = 1 / CONFIG.tickRate): void {
   // 1. Move everyone (and pay for boost).
   for (const w of world.worms.values()) {
     if (!w.alive) continue;
-    if (moveWorm(w, dt, world.holes)) world.events.push({ type: "tunnel", wormId: w.id, holeIndex: w.holeLock });
+    if (moveWorm(w, dt, world.holes)) world.events.push({ type: "tunnel", wormId: w.id, side: w.side });
     if (w.boosting) applyBoostDrain(world, w, dt);
   }
 
@@ -201,7 +222,7 @@ export function step(world: World, dt: number = 1 / CONFIG.tickRate): void {
   world.bodies.rebuild(world.worms.values());
   const hits = new Map<number, number>(); // victim → killer
   for (const w of world.worms.values()) {
-    if (!w.alive || w.crossAge < CONFIG.crossGrace) continue;
+    if (!w.alive || w.shield > 0) continue;
     const h = w.segments[0];
     const killer = world.bodies.tipHit(h, w.heading, radiusFor(w.mass), w.id);
     if (killer) hits.set(w.id, killer);

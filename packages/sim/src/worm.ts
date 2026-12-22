@@ -1,5 +1,6 @@
 import { CONFIG, INNER_RADIUS, OUTER_RADIUS } from "./config";
-import { holeAt, sideOf, surfaceRadius, type Hole } from "./planet";
+import { sideOf, type Hole } from "./planet";
+import { carry, craterAt, guide, steerTurn, surfaceUp, turnHeading, walk } from "./surface";
 import { add, cross, dot, len, normalize, scale, tangent, type Vec3 } from "./vec3";
 
 export interface WormInput {
@@ -10,10 +11,10 @@ export interface WormInput {
   targetDir: Vec3 | null;
   boost: boolean;
   /**
-   * The surface the player's camera was on when this input was made. Right after a crossing the
-   * camera and the server disagree for a moment; such an input is mirrored into the new frame.
+   * The surface "up" `targetDir` was aimed on. Rounding a crater lip, the head's up can have moved
+   * on by the time the input arrives; the direction is carried over so a held key keeps its meaning.
    */
-  side?: 1 | -1;
+  up?: Vec3;
 }
 
 export interface Worm {
@@ -40,11 +41,15 @@ export interface Worm {
   dropAccumulator: number;
   /** Tick the cash-out started, or −1. Survive CONFIG.exitSeconds to withdraw. */
   exitStartTick: number;
-  /** Hole the head just came through; it can't use it again until it has left it. −1 = none. */
-  holeLock: number;
-  /** Heading just before the last crossing (its frame for mirroring stale inputs), and seconds since. */
-  crossHeading: Vec3 | null;
-  crossAge: number;
+  /** Unit surface up at the head. */
+  up: Vec3;
+  /** The surface the head was last fully on: 1 outer, −1 inner (unchanged while in a crater). */
+  side: 1 | -1;
+  inCrater: boolean;
+  /** Seconds left during which this worm's head can't be killed (see CONFIG.crossShield). */
+  shield: number;
+  /** Seconds until going into a crater shields again. */
+  shieldCooldown: number;
   input: WormInput;
   hue: number;
 }
@@ -81,14 +86,9 @@ export function canBoost(w: Worm): boolean {
   return w.mass > CONFIG.minMass;
 }
 
-/** Unit surface "up" at the head (outward on the outer surface, inward on the inner). */
+/** Unit surface "up" at the head (outward on the outer surface, inward on the inner, off the wall in a crater). */
 export function headUp(w: Worm): Vec3 {
-  return scale(normalize(w.segments[0]), sideOf(w.segments[0]));
-}
-
-/** @deprecated use headUp; kept for callers that only need the radial direction. */
-export function headNormal(w: Worm): Vec3 {
-  return normalize(w.segments[0]);
+  return w.up;
 }
 
 /**
@@ -131,9 +131,11 @@ export function createWorm(id: number, pos: Vec3, heading: Vec3, mass: number, h
     boosting: false,
     dropAccumulator: 0,
     exitStartTick: -1,
-    holeLock: -1,
-    crossHeading: null,
-    crossAge: 99,
+    up: scale(normalize(pos), radius >= OUTER_RADIUS ? 1 : -1),
+    side: radius >= OUTER_RADIUS ? 1 : -1,
+    inCrater: false,
+    shield: 0,
+    shieldCooldown: 0,
     input: { targetDir: null, boost: false },
     hue,
   };
@@ -181,53 +183,37 @@ export function layoutSegments(w: Worm): void {
 }
 
 /**
- * Steer, move the head along its surface (diving through holes), then lay the body along the trail.
- * Returns true if the head switched surface this tick.
+ * Steer, move the head along the surface (through craters too), then lay the body along the trail.
+ * Returns true if the head came out on the other surface this tick.
  */
 export function moveWorm(w: Worm, dt: number, holes: Hole[] = []): boolean {
-  const head = w.trail[0];
-  const up = headUp(w);
-
-  w.crossAge += dt;
-  let steer = w.input.targetDir;
-  if (steer && w.input.side && w.input.side !== sideOf(head)) {
-    // The input was made in the other surface's camera frame: around a crossing, the camera's
-    // forward flips while its right stays. Mirror the forward part so a held key keeps its meaning.
-    const ref = w.crossHeading && w.crossAge < 1.5 ? w.crossHeading : w.heading;
-    steer = add(steer, scale(ref, -2 * dot(steer, ref)));
-  }
-  if (steer) {
-    const t = tangent(steer, up);
-    // Signed angle from heading to target around the surface up.
-    const diff = Math.atan2(dot(cross(w.heading, t), up), dot(w.heading, t));
-    const maxTurn = turnRateFor(w.mass) * dt;
-    const a = Math.max(-maxTurn, Math.min(maxTurn, diff));
-    // Rotate heading about up (heading ⟂ up): h' = h cos a + (up × h) sin a
-    w.heading = tangent(add(scale(w.heading, Math.cos(a)), scale(cross(up, w.heading), Math.sin(a))), up);
-  }
-
+  const { targetDir, up: aimedUp } = w.input;
+  const aim = !targetDir ? w.heading : aimedUp ? carry(targetDir, aimedUp, w.up) : targetDir;
+  const want = guide(holes, w.trail[0], w.up, aim);
+  if (want !== w.heading) w.heading = turnHeading(w.heading, w.up, steerTurn(w.heading, w.up, want, turnRateFor(w.mass) * dt));
   w.boosting = w.input.boost && canBoost(w);
   const speed = w.boosting ? CONFIG.boostSpeed : CONFIG.baseSpeed;
-
-  const moved = geodesicStep(head, w.heading, speed * dt);
-  let newHead = moved.p;
+  const moved = walk(holes, w.trail[0], w.heading, speed * dt);
+  const newHead = moved.p;
   w.heading = moved.h;
+  w.up = surfaceUp(holes, newHead);
 
-  // Holes: walking into one takes you over the lip onto the other surface, now heading
-  // away from the hole (like walking off the edge of a sheet onto its underside).
+  w.shield = Math.max(0, w.shield - dt);
+  w.shieldCooldown = Math.max(0, w.shieldCooldown - dt);
+  const inCrater = craterAt(holes, normalize(newHead)) >= 0;
   let switched = false;
-  const hole = holeAt(holes, normalize(newHead), sideOf(newHead));
-  if (hole < 0) {
-    w.holeLock = -1;
-  } else if (hole !== w.holeLock) {
-    const toSide = sideOf(newHead) === 1 ? -1 : 1;
-    newHead = scale(normalize(newHead), surfaceRadius(toSide));
-    w.crossHeading = w.heading;
-    w.crossAge = 0;
-    w.heading = scale(w.heading, -1);
-    w.holeLock = hole;
-    switched = true;
+  if (inCrater && !w.inCrater && w.shieldCooldown === 0) {
+    w.shield = CONFIG.crossShield;
+    w.shieldCooldown = CONFIG.crossShieldCooldown;
   }
+  if (!inCrater) {
+    // Back on open ground: a moment to look around, then you're fair game.
+    if (w.inCrater) w.shield = Math.min(w.shield, CONFIG.crossShieldAfter);
+    const side = sideOf(newHead);
+    switched = side !== w.side;
+    w.side = side;
+  }
+  w.inCrater = inCrater;
 
   w.trail.unshift(newHead);
 

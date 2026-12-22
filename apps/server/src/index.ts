@@ -1,85 +1,66 @@
-import { WebSocketServer, type WebSocket } from "ws";
-import {
-  CONFIG,
-  createRng,
-  createWorld,
-  encodeAccount,
-  encodeInit,
-  encodePong,
-  encodeSnapshot,
-  exitTicksLeft,
-  forgetWorm,
-  joinWorld,
-  kill,
-  ledgerError,
-  removeWorm,
-  setInput,
-  step,
-  toggleExit,
-  type ClientMessage,
-  type NetDeath,
-  type NetExit,
-  type SnapshotWorm,
-} from "@worm/sim";
-import { Bots } from "./bots";
+import { WebSocketServer } from "ws";
+import { CONFIG, encodePong, type ClientMessage } from "@worm/sim";
+import { Arena } from "./arena";
 import { MemoryLedger, type LedgerBackend } from "./ledger";
 
 const PORT = Number(process.env.PORT ?? 8080);
-const BOT_COUNT = Number(process.env.BOTS ?? 10);
-const BOT_REJOIN_SEC = 3;
-/** Ids below this are bots; players get ids from here up. */
-const FIRST_PLAYER_ID = 100;
 const DEBUG_KEYS = process.env.DEBUG_KEYS !== "0";
-/** House bots only re-enter while the map holds less than this (cents), so the pot can't balloon. */
+const BOT_COUNT = Number(process.env.BOTS ?? 10);
 const BOT_POT_CAP = Number(process.env.BOT_POT_CAP ?? 2500);
-
-const world = createWorld(Number(process.env.SEED ?? Date.now() & 0xffffffff));
-const rng = createRng(12345);
-const bots = new Bots(createRng(777));
-const botIds = new Set<number>();
-const botDeadSince = new Map<number, number>();
+const SEED = Number(process.env.SEED ?? Date.now() & 0xffffffff);
+/** Most people (playing or in the lobby) in one arena. */
+const ARENA_CAPACITY = Number(process.env.ARENA_CAPACITY ?? 10);
+/** Every arena shares this process's CPU, so there is a limit; past it, people wait. */
+const MAX_ARENAS = Number(process.env.MAX_ARENAS ?? 8);
+/** An extra arena closes after being empty this long (the first one always stays open). */
+const ARENA_IDLE_MS = Number(process.env.ARENA_IDLE_MS ?? 60_000);
+/** WebSocket close code "try again later": every arena is full. The client says so and retries. */
+const CLOSE_FULL = 1013;
 
 /**
- * Where money lives between rounds. Iteration 3: in memory (fake credits).
+ * Where money lives between rounds, shared by all arenas. Iteration 3: in memory (fake credits).
  * The on-chain version (programs/worm) implements the same calls against Solana + the ER.
  */
 const ledger: LedgerBackend = new MemoryLedger(CONFIG.startCredits);
 
-function botStake() {
-  const opts = CONFIG.stakeOptions;
-  return opts[rng.int(0, opts.length - 1)];
+const arenas = new Map<number, Arena>();
+
+function openArena(): Arena {
+  let n = 1;
+  while (arenas.has(n)) n++;
+  const arena = new Arena(n, ledger, { seed: (SEED + n * 7919) | 0, capacity: ARENA_CAPACITY, botCount: BOT_COUNT, botPotCap: BOT_POT_CAP });
+  arenas.set(n, arena);
+  console.log(`arena ${n} opened (${arenas.size} open)`);
+  return arena;
+}
+openArena();
+
+/** The busiest arena with a free seat, so people end up together; a new one if all are full. */
+function findSeat(): Arena | null {
+  let best: Arena | null = null;
+  for (const a of arenas.values()) if (!a.full && (!best || a.clients.size > best.clients.size)) best = a;
+  return best ?? (arenas.size < MAX_ARENAS ? openArena() : null);
 }
 
-for (let i = 1; i <= BOT_COUNT; i++) {
-  botIds.add(i);
-  joinWorld(world, i, botStake()); // bots are funded by the house
+function closeIdleArenas() {
+  for (const [n, a] of arenas) {
+    if (n === 1 || a.emptySince === null || Date.now() - a.emptySince < ARENA_IDLE_MS) continue;
+    // Nobody is in it, so whatever is left on the map belongs to the house.
+    arenas.delete(n);
+    console.log(`arena ${n} closed (${arenas.size} open) · ${a.status()}`);
+  }
 }
-world.pellets.takeJournal(); // initial state goes out in INIT, not as deltas
-
-interface Client {
-  id: number;
-  token: string | null;
-  /** Unused cash-out countdown sends: track to tell the client its account changed. */
-  inRound: boolean;
-}
-const clients = new Map<WebSocket, Client>();
-const byId = new Map<number, Client & { ws: WebSocket }>();
-let nextPlayerId = FIRST_PLAYER_ID;
 
 const wss = new WebSocketServer({ port: PORT });
 
-function sendAccount(ws: WebSocket, c: Client) {
-  if (!c.token) return;
-  ws.send(encodeAccount(ledger.credits(c.token), c.inRound));
-}
-
 wss.on("connection", (ws) => {
-  const id = nextPlayerId++;
-  const client: Client = { id, token: null, inRound: false };
-  clients.set(ws, client);
-  byId.set(id, Object.assign(client, { ws }));
-  ws.send(encodeInit(id, world.tick, world.holes, [...world.pellets.all()]));
-  console.log(`player ${id} connected (${clients.size} online)`);
+  const arena = findSeat();
+  if (!arena) {
+    ws.close(CLOSE_FULL, "all arenas are full");
+    return;
+  }
+  const client = arena.connect(ws);
+  console.log(`arena ${arena.number}: player ${client.id} connected (${arena.clients.size}/${ARENA_CAPACITY})`);
 
   ws.on("message", (data, isBinary) => {
     if (isBinary) return;
@@ -89,116 +70,44 @@ wss.on("connection", (ws) => {
     } catch {
       return;
     }
-    const w = world.worms.get(id);
     switch (msg.t) {
       case "hello":
         client.token = String(msg.token).slice(0, 64);
-        sendAccount(ws, client);
+        arena.sendAccount(client);
         break;
-      case "join": {
-        if (!client.token || w?.alive) break;
-        const stake = Math.floor(Number(msg.stake));
-        if (!CONFIG.stakeOptions.includes(stake)) break;
-        if (!ledger.debit(client.token, stake)) break;
-        joinWorld(world, id, stake);
-        client.inRound = true;
-        sendAccount(ws, client);
-        console.log(`player ${id} joined with ${(stake / 100).toFixed(2)}`);
+      case "join":
+        arena.join(client, msg.stake);
         break;
-      }
       case "input":
-        if (w?.alive)
-          setInput(world, id, {
-            targetDir: msg.d ? { x: msg.d[0], y: msg.d[1], z: msg.d[2] } : null,
-            boost: !!msg.b,
-            side: msg.s === 1 || msg.s === -1 ? msg.s : undefined,
-          });
+        arena.input(client, {
+          targetDir: msg.d ? { x: msg.d[0], y: msg.d[1], z: msg.d[2] } : null,
+          boost: !!msg.b,
+          up: msg.u ? { x: msg.u[0], y: msg.u[1], z: msg.u[2] } : undefined,
+        });
         break;
       case "exit":
-        toggleExit(world, id);
+        arena.toggleExit(client);
         break;
       case "faucet":
         if (client.token && ledger.faucet) {
           ledger.faucet(client.token);
-          sendAccount(ws, client);
+          arena.sendAccount(client);
         }
         break;
       case "ping":
         ws.send(encodePong(Number(msg.c)));
         break;
       case "kill":
-        if (DEBUG_KEYS && w) kill(world, w, "debug");
+        if (DEBUG_KEYS) arena.debugKill(client);
         break;
     }
   });
 
   ws.on("close", () => {
-    clients.delete(ws);
-    byId.delete(id);
-    // Leaving without cashing out = death: your money spills (rule Q5 default).
-    removeWorm(world, id);
-    console.log(`player ${id} left (${clients.size} online)`);
+    arena.disconnect(client);
+    console.log(`arena ${arena.number}: player ${client.id} left (${arena.clients.size}/${ARENA_CAPACITY})`);
   });
 });
-
-function tick() {
-  // Events from message handlers since the last tick (debug kill, disconnect), before step() clears them.
-  const early = world.events;
-
-  for (const id of botIds) {
-    const w = world.worms.get(id);
-    if (w?.alive) {
-      setInput(world, id, bots.think(world, w));
-      // Rich bots sometimes try to cash out, so there is always someone to hunt.
-      if (w.exitStartTick < 0 && w.mass > w.startingMass * 1.8 && rng.next() < 0.002) toggleExit(world, id);
-      botDeadSince.delete(id);
-    } else {
-      const since = botDeadSince.get(id) ?? world.tick;
-      botDeadSince.set(id, since);
-      const aliveBots = [...botIds].filter((b) => world.worms.get(b)?.alive).length;
-      const potOk = world.pellets.totalValue < BOT_POT_CAP || aliveBots < 4;
-      if (world.tick - since > BOT_REJOIN_SEC * CONFIG.tickRate && potOk) {
-        bots.forget(id);
-        joinWorld(world, id, botStake());
-      }
-    }
-  }
-
-  step(world);
-  const events = [...early, ...world.events];
-  world.events = []; // anything appended after this (debug kill, disconnect) belongs to the next tick
-
-  const deaths: NetDeath[] = [];
-  const exits: NetExit[] = [];
-  const roundOver: (Client & { ws: WebSocket })[] = [];
-  for (const ev of events) {
-    if (ev.type === "death") deaths.push({ victimId: ev.wormId, killerId: ev.killerId, mass: ev.mass });
-    if (ev.type === "exit") exits.push({ wormId: ev.wormId, payout: ev.payout });
-    if (ev.type === "death" || ev.type === "exit") {
-      const c = byId.get(ev.wormId);
-      if (c) {
-        if (ev.type === "exit" && c.token) ledger.credit(c.token, ev.payout);
-        c.inRound = false;
-        roundOver.push(c);
-      }
-    }
-  }
-  if (exits.length) for (const e of exits) console.log(`${e.wormId < FIRST_PLAYER_ID ? "bot" : "player"} ${e.wormId} cashed out ${(e.payout / 100).toFixed(2)}`);
-
-  const { added, removed } = world.pellets.takeJournal();
-  const list: SnapshotWorm[] = [...world.worms.values()].map((worm) => ({ worm, exitLeft: exitTicksLeft(world, worm) }));
-  const money = { vault: world.vault, treasury: world.treasury, paidOut: world.paidOut };
-  for (const [ws, c] of clients) {
-    if (ws.readyState !== ws.OPEN) continue;
-    const me = world.worms.get(c.id);
-    const viewer = me?.alive ? me.segments[0] : null;
-    ws.send(encodeSnapshot(world.tick, list, added, removed, deaths, exits, money, viewer));
-  }
-  // Wallet updates go after the snapshot, so the client knows how the round ended first.
-  for (const c of roundOver) if (c.ws.readyState === c.ws.OPEN) sendAccount(c.ws, c);
-  // Players who died or cashed out drop off the worm list once everyone has been told.
-  for (const ev of events) if (ev.type === "death" || ev.type === "exit") if (!botIds.has(ev.wormId)) forgetWorm(world, ev.wormId);
-}
 
 // Fixed-rate loop that catches up if a tick runs late.
 const TICK_MS = 1000 / CONFIG.tickRate;
@@ -211,7 +120,7 @@ function loop() {
   let n = 0;
   while (now >= nextAt && n < 5) {
     const t0 = performance.now();
-    tick();
+    for (const a of arenas.values()) a.tick();
     busyMs += performance.now() - t0;
     ticks++;
     nextAt += TICK_MS;
@@ -219,11 +128,9 @@ function loop() {
   }
   if (now - nextAt > TICK_MS * 5) nextAt = now; // fell far behind: skip ahead
   if (now - lastLog > 10_000) {
-    const alive = [...world.worms.values()].filter((w) => w.alive).length;
-    const err = ledgerError(world);
-    console.log(
-      `tick ${world.tick} · ${(ticks / ((now - lastLog) / 1000)).toFixed(1)} Hz · ${(busyMs / Math.max(1, ticks)).toFixed(2)} ms/tick · ${alive} worms · ${world.pellets.count} pellets · vault $${(world.vault / 100).toFixed(2)} · fees $${(world.treasury / 100).toFixed(2)} · paid $${(world.paidOut / 100).toFixed(2)} · ledger ${err === 0 ? "OK" : "OFF BY " + err}`,
-    );
+    closeIdleArenas();
+    console.log(`${(ticks / ((now - lastLog) / 1000)).toFixed(1)} Hz · ${(busyMs / Math.max(1, ticks)).toFixed(2)} ms/tick · ${arenas.size} arenas`);
+    for (const a of arenas.values()) console.log(`  ${a.status()}`);
     lastLog = now;
     ticks = 0;
     busyMs = 0;
@@ -232,4 +139,4 @@ function loop() {
 }
 loop();
 
-console.log(`worm server on ws://localhost:${PORT} · ${CONFIG.tickRate} Hz · ${BOT_COUNT} bots · ledger: ${ledger.name}`);
+console.log(`worm server on ws://localhost:${PORT} · ${CONFIG.tickRate} Hz · ${ARENA_CAPACITY} people per arena, up to ${MAX_ARENAS} arenas · ${BOT_COUNT} bots each · ledger: ${ledger.name}`);

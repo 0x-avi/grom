@@ -1,10 +1,10 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { INNER_RADIUS, MID_RADIUS, OUTER_RADIUS, radiusFor, segmentTaper, type NetWorm } from "@worm/sim";
+import { ASHFALL_HOLES, CONFIG, radiusFor, segmentTaper, surfaceUp, type NetWorm } from "@worm/sim";
 import { toGround } from "./ground";
 
 /** The worm fields the renderer needs (server snapshots provide these). */
-export type RenderWorm = Pick<NetWorm, "id" | "alive" | "boosting" | "exiting" | "far" | "mass" | "hue" | "heading" | "segments">;
+export type RenderWorm = Pick<NetWorm, "id" | "alive" | "boosting" | "exiting" | "far" | "shielded" | "mass" | "hue" | "heading" | "segments">;
 
 const MAX_SEGMENTS = 4000;
 /**
@@ -22,6 +22,10 @@ const WIND_DELAY = 0.14;
  * piece's spikes, so Wind (a 0.13-unit sweep) is amplified and given a matching swell to read.
  */
 const WIND_GAIN = 2.2;
+/** Pieces this close along the body overlap by design; only farther ones can cross over each other. */
+const NEIGHBOURS = 8;
+/** Tallest pile of its own body a worm climbs, in body radii. */
+const MAX_STACK = 3.4;
 const SWELL = 0.07;
 /** Hue of the model's own pink, so heads can be shifted to each worm's hue. */
 const BASE_HUE = 0.94;
@@ -141,6 +145,9 @@ export class WormRenderer {
   private lastUp = new THREE.Vector3(0, 1, 0);
   private lastFwd = new THREE.Vector3(1, 0, 0);
   /** Where each piece is drawn: the game position moved onto the real rock. */
+  private ups: THREE.Vector3[] = [];
+  private lift = new Float32Array(CONFIG.maxSegments + 1);
+  private rawLift = new Float32Array(CONFIG.maxSegments + 1);
   private ground: { x: number; y: number; z: number }[] = [];
   private weights = [0, 0];
   /** Stand-in object whose morph weights InstancedMesh.setMorphAt copies. */
@@ -198,17 +205,6 @@ export class WormRenderer {
     return head;
   }
 
-  /** Builds a rotation with local +X along `forward` and +Y along `up` (surface normal). */
-  private orient(forward: THREE.Vector3, up: THREE.Vector3) {
-    // Project forward onto the tangent plane so the piece lies flat on the surface.
-    forward.addScaledVector(up, -forward.dot(up));
-    if (forward.lengthSq() < 1e-8) forward.set(1, 0, 0).addScaledVector(up, -up.x);
-    forward.normalize();
-    this.fz.crossVectors(forward, up);
-    this.m.makeBasis(forward, up, this.fz);
-    this.q.setFromRotationMatrix(this.m);
-  }
-
   /**
    * Rotation for a body piece from its real 3D direction of travel (`forward`, toward the head)
    * and a preferred up. In a tunnel forward runs along the radius, so up comes from the
@@ -228,11 +224,64 @@ export class WormRenderer {
     this.q.setFromRotationMatrix(this.m);
   }
 
-  private normalAt(x: number, y: number, z: number) {
-    this.n.set(x, y, z);
-    // Outward on the outer surface, inward on the inner one.
-    this.n.multiplyScalar((this.n.length() >= MID_RADIUS ? 1 : -1) / this.n.length());
-    return this.n;
+  private upAt(p: { x: number; y: number; z: number }) {
+    const u = surfaceUp(ASHFALL_HOLES, p);
+    return this.n.set(u.x, u.y, u.z);
+  }
+
+  /**
+   * Where a long worm's body crosses over itself (common at a crater it uses again and again), the
+   * newer part climbs over the older one instead of passing through it. Fills `lift` with how far
+   * each piece is raised off the ground, working from the tail (oldest) to the head.
+   */
+  private stack(count: number, r: number) {
+    const { ground, ups, lift } = this;
+    const cell = r * 2.2;
+    const key = (x: number, y: number, z: number) => ((x + 512) * 1024 + (y + 512)) * 1024 + (z + 512);
+    const cells = new Map<number, number[]>();
+    const raw = this.rawLift;
+    for (let i = count - 1; i >= 0; i--) {
+      const ri = r * segmentTaper(i, count);
+      const g = ground[i];
+      const up = ups[i];
+      const cx = g.x + up.x * ri;
+      const cy = g.y + up.y * ri;
+      const cz = g.z + up.z * ri;
+      const kx = Math.floor(cx / cell);
+      const ky = Math.floor(cy / cell);
+      const kz = Math.floor(cz / cell);
+      let best = 0;
+      for (let a = -1; a <= 1; a++)
+        for (let b = -1; b <= 1; b++)
+          for (let c = -1; c <= 1; c++)
+            for (const j of cells.get(key(kx + a, ky + b, kz + c)) ?? []) {
+              if (j - i < NEIGHBOURS) continue;
+              const uj = ups[j];
+              if (up.x * uj.x + up.y * uj.y + up.z * uj.z < 0.4) continue; // across the gap, not underneath
+              const rj = r * segmentTaper(j, count);
+              const q = ground[j];
+              const d = Math.hypot(cx - q.x - uj.x * rj, cy - q.y - uj.y * rj, cz - q.z - uj.z * rj);
+              const touch = (ri + rj) * 0.92;
+              if (d < touch) best = Math.max(best, raw[j] + Math.sqrt(touch * touch - d * d));
+            }
+      raw[i] = Math.min(best, r * MAX_STACK);
+      const k = key(kx, ky, kz);
+      const list = cells.get(k);
+      if (list) list.push(i);
+      else cells.set(k, [i]);
+    }
+    // Ease on and off the body underneath.
+    for (let i = 0; i < count; i++) {
+      let sum = 0;
+      let ws = 0;
+      for (let k = -4; k <= 4; k++) {
+        const j = Math.max(0, Math.min(count - 1, i + k));
+        const w = 5 - Math.abs(k);
+        sum += raw[j] * w;
+        ws += w;
+      }
+      lift[i] = Math.max(raw[i] * 0.9, sum / ws);
+    }
   }
 
   update(worms: Iterable<RenderWorm>, time: number) {
@@ -248,29 +297,36 @@ export class WormRenderer {
       const segs = w.segments;
       // The wave runs faster while boosting.
       const windTime = time * (w.boosting ? 2 : 1);
-      while (this.ground.length < segs.length) this.ground.push({ x: 0, y: 0, z: 0 });
-      for (let i = 0; i < segs.length; i++) toGround(segs[i], this.ground[i]);
+      while (this.ground.length < segs.length) {
+        this.ground.push({ x: 0, y: 0, z: 0 });
+        this.ups.push(new THREE.Vector3());
+      }
+      for (let i = 0; i < segs.length; i++) {
+        toGround(segs[i], this.ground[i]);
+        this.ups[i].copy(this.upAt(segs[i]));
+      }
+      this.stack(segs.length, r);
       const gp = this.ground;
-      // Start the up-vector chain from the tail's surface.
-      this.lastUp.copy(this.normalAt(segs[segs.length - 1].x, segs[segs.length - 1].y, segs[segs.length - 1].z));
+      for (let i = 0; i < segs.length; i++) {
+        const l = this.lift[i];
+        gp[i].x += this.ups[i].x * l;
+        gp[i].y += this.ups[i].y * l;
+        gp[i].z += this.ups[i].z * l;
+      }
+      this.lastUp.copy(this.ups[segs.length - 1]);
       // Draw tail → head so pieces nearer the head render on top where they overlap.
       for (let i = segs.length - 1; i >= 1 && n < MAX_SEGMENTS; i--) {
-        const seg = segs[i];
         const rr = r * segmentTaper(i, segs.length);
         // Wind phase for this piece: the wave rolls from head to tail.
         const d = wind ? wind.duration : 2.4;
         const phase = (((windTime - i * WIND_DELAY) % d) + d) % d;
         const swell = 1 + SWELL * Math.sin((phase / d) * Math.PI * 2);
         const scale = (rr / SEGMENT_RADIUS) * swell;
-        const rad = Math.hypot(seg.x, seg.y, seg.z);
-        const onSurface = Math.abs(rad - OUTER_RADIUS) < 2 || Math.abs(rad - INNER_RADIUS) < 2;
-        const up = this.normalAt(seg.x, seg.y, seg.z);
         const g = gp[i];
         const ahead = gp[i - 1];
         this.fx.set(ahead.x - g.x, ahead.y - g.y, ahead.z - g.z);
-        // On the ground pieces follow the surface; in a tunnel they follow the tunnel.
-        this.orientAlong(this.fx, onSurface ? up : this.lastUp);
-        this.p.set(g.x, g.y, g.z).addScaledVector(this.u, SEGMENT_LIFT * scale);
+        this.orientAlong(this.fx, this.ups[i]);
+        this.p.set(g.x, g.y, g.z).addScaledVector(this.ups[i], SEGMENT_LIFT * scale);
         this.s.setScalar(scale);
         this.m.compose(this.p, this.q, this.s);
         this.body.setMatrixAt(n, this.m);
@@ -286,22 +342,23 @@ export class WormRenderer {
           // Cashing out: the whole body ripples gold so everyone can spot the money leaving.
           const wave = 0.5 + 0.5 * Math.sin(time * 6 - i * 0.35);
           this.c.setHSL(0.12, 0.95, 0.45 + 0.25 * wave);
-        } else this.c.setHSL(w.hue, 0.85, band + glow);
+        } else if (w.shielded) this.c.setHSL(w.hue, 0.55, 0.62 + 0.14 * Math.sin(time * 10 - i * 0.4)); // can't be killed right now
+        else this.c.setHSL(w.hue, 0.85, band + glow);
         this.body.setColorAt(n, this.c);
         n++;
       }
 
-      // Head: local +x = heading, +y = surface normal.
+      // Head: local +x = heading, +y = up. In a tunnel it faces along the wall, the way it moves.
       const h0 = segs[0];
-      const up = this.normalAt(h0.x, h0.y, h0.z);
+      const up = this.ups[0];
       const head = this.headFor(w);
       if (head) {
         const mesh = head.mesh;
         const scale = r / SEGMENT_RADIUS;
-        this.fx.set(w.heading.x, w.heading.y, w.heading.z);
-        this.orient(this.fx, up);
-        mesh.quaternion.copy(this.q);
         const hg = this.ground[0];
+        this.fx.set(w.heading.x, w.heading.y, w.heading.z);
+        this.orientAlong(this.fx, up);
+        mesh.quaternion.copy(this.q);
         mesh.position.set(hg.x, hg.y, hg.z).addScaledVector(up, HEAD_LIFT * scale);
         mesh.scale.setScalar(scale);
         mesh.visible = true;
@@ -317,7 +374,7 @@ export class WormRenderer {
         } else this.weights.fill(0);
         for (let k = 0; k < infl.length; k++) infl[k] = this.weights[k] ?? 0;
         const mat = mesh.material as THREE.MeshStandardMaterial;
-        mat.emissiveIntensity = w.exiting ? 0.35 + 0.25 * Math.sin(time * 6) : w.boosting ? 0.15 : 0;
+        mat.emissiveIntensity = w.exiting ? 0.35 + 0.25 * Math.sin(time * 6) : w.shielded ? 0.3 + 0.2 * Math.sin(time * 10) : w.boosting ? 0.15 : 0;
       }
 
       let beam = this.beams.get(w.id);

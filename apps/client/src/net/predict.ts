@@ -1,16 +1,17 @@
 import {
   CONFIG,
-  INNER_RADIUS,
-  OUTER_RADIUS,
-  add,
+  carry,
   cross,
   dot,
-  holeAt,
-  normalize,
+  guide,
   scale,
   spacingFor,
-  tangent,
+  steerTurn,
+  surfaceUp,
+  toSurface,
+  turnHeading,
   turnRateFor,
+  walk,
   type Hole,
   type NetWorm,
   type Vec3,
@@ -36,83 +37,42 @@ interface InputRec {
   at: number;
   target: Vec3 | null;
   boost: boolean;
-  /** The camera's surface when the input was made. */
-  side?: 1 | -1;
+  /** The surface up the player was steering on when the input was made. */
+  up?: Vec3;
 }
 
-/** Where the simulated head is: its surface, and the heading it had going into its last crossing. */
-interface SimState {
-  side: 1 | -1;
-  crossHeading: Vec3 | null;
-  crossAge: number;
-}
+/** Decides one step: a direction to steer toward (or none), or a fixed turn; and whether it boosts. */
+type Steer = (time: number, up: Vec3, dt: number) => { want: Vec3 | null; turn?: number; boost: boolean };
 
-/** Turn decision for one step: angle to rotate the heading by (radians, about the surface up). */
-type Steer = (time: number, h: Vec3, up: Vec3, dt: number, st: SimState) => { turn: number; boost: boolean };
-
-/**
- * Runs a worm's head forward, like the server's moveWorm: geodesic steps on its surface, and
- * through an opening onto the other surface (heading reversed) exactly as the server would.
- */
+/** Runs a worm's head forward with the server's own movement (see moveWorm), craters and all. */
 function run(start: NetWorm, lead: number, steer: Steer, holes: Hole[]) {
   let p = start.segments[0];
   let h = start.heading;
-  const st: SimState = { side: Math.hypot(p.x, p.y, p.z) >= CONFIG.planetRadius - CONFIG.shellThickness / 2 ? 1 : -1, crossHeading: null, crossAge: 99 };
-  let R = st.side === 1 ? OUTER_RADIUS : INNER_RADIUS;
-  // Already inside an opening's rim: that's the one just come through (the server's holeLock).
-  let lock = holeAt(holes, normalize(p), st.side);
+  let up = surfaceUp(holes, p);
+  const maxRate = turnRateFor(start.mass);
   const path: Vec3[] = [];
   for (let t = 0; t < lead; t += STEP) {
-    const dt1 = Math.min(STEP, lead - t);
-    st.crossAge += dt1;
-    const n = normalize(p);
-    const up = scale(n, st.side);
-    const s = steer(t, h, up, dt1, st);
-    if (s.turn) h = tangent(add(scale(h, Math.cos(s.turn)), scale(cross(up, h), Math.sin(s.turn))), up);
+    const dt = Math.min(STEP, lead - t);
+    const s = steer(t, up, dt);
+    if (s.turn) h = turnHeading(h, up, s.turn);
+    const want = guide(holes, p, up, s.want ?? h);
+    if (want !== h) h = turnHeading(h, up, steerTurn(h, up, want, maxRate * dt));
     const speed = s.boost && start.mass > CONFIG.minMass ? CONFIG.boostSpeed : CONFIG.baseSpeed;
-    const ang = (speed * dt1) / R;
-    const np = normalize(add(scale(n, Math.cos(ang)), scale(h, Math.sin(ang))));
-    h = tangent(add(scale(h, Math.cos(ang)), scale(n, -Math.sin(ang))), np);
-    const hole = holeAt(holes, np, st.side);
-    if (hole < 0) lock = -1;
-    else if (hole !== lock) {
-      st.side = st.side === 1 ? -1 : 1;
-      R = st.side === 1 ? OUTER_RADIUS : INNER_RADIUS;
-      st.crossHeading = h;
-      st.crossAge = 0;
-      h = scale(h, -1);
-      lock = hole;
-    }
-    p = scale(np, R);
+    ({ p, h } = walk(holes, p, h, speed * dt));
+    up = surfaceUp(holes, p);
     path.push(p);
   }
-  return { p, h, path, side: st.side };
-}
-
-/** An input made on the other surface's camera: mirror its forward part (the server does the same). */
-function inFrame(target: Vec3 | null, inputSide: 1 | -1 | undefined, st: SimState, h: Vec3): Vec3 | null {
-  if (!target || !inputSide || inputSide === st.side) return target;
-  const ref = st.crossHeading && st.crossAge < 1.5 ? st.crossHeading : h;
-  return add(target, scale(ref, -2 * dot(target, ref)));
-}
-
-/** Steer toward a target direction at most at the worm's turn rate (same rule as the server). */
-function turnToward(target: Vec3, h: Vec3, up: Vec3, maxTurn: number): number {
-  const want = tangent(target, up);
-  const diff = Math.atan2(dot(cross(h, want), up), dot(h, want));
-  return Math.max(-maxTurn, Math.min(maxTurn, diff));
+  return { p, h, path };
 }
 
 /** Prepends a projected path to a worm's body and resamples it at segment spacing. */
-function rebuild(b: NetWorm, sim: { h: Vec3; path: Vec3[] }, offset: Vec3 | null): NetWorm {
+function rebuild(b: NetWorm, sim: { h: Vec3; path: Vec3[] }, offset: Vec3 | null, holes: Hole[]): NetWorm {
   const shown = (q: Vec3, w: number) => {
     if (!offset || w === 0) return q;
     const x = q.x + offset.x * w;
     const y = q.y + offset.y * w;
     const z = q.z + offset.z * w;
-    const l = Math.hypot(x, y, z) || 1;
-    const r = Math.hypot(q.x, q.y, q.z);
-    return { x: (x / l) * r, y: (y / l) * r, z: (z / l) * r };
+    return toSurface(holes, { x, y, z });
   };
   const poly: Vec3[] = [...sim.path.reverse(), ...b.segments];
   const spacing = spacingFor(b.mass);
@@ -152,8 +112,8 @@ export class Predictor {
   private offset: Vec3 = { x: 0, y: 0, z: 0 };
 
   /** Call whenever an input message is sent. */
-  recordInput(at: number, target: Vec3 | null, boost: boolean, side?: 1 | -1) {
-    this.inputs.push({ at, target, boost, side });
+  recordInput(at: number, target: Vec3 | null, boost: boolean, up?: Vec3) {
+    this.inputs.push({ at, target, boost, up });
     // Keep a second of history, plus the input in force at its start.
     while (this.inputs.length > 2 && this.inputs[1].at < at - 1000) this.inputs.shift();
   }
@@ -187,25 +147,23 @@ export class Predictor {
     const from = at - half; // server time of the snapshot, on our clock
     const lead = Math.min(MAX_LEAD, Math.max(0, (now + half - from) / 1000));
     const first = this.inputs.length ? this.inputs[0] : live;
-    const maxRate = turnRateFor(b.mass);
     return run(
       b,
       lead,
-      (t, h, up, dt, st) => {
+      (t, up) => {
         const serverTime = from + t * 1000;
         // Inputs already sent use their real arrival time; the current one counts from now.
         const inp = serverTime >= now + half ? live : this.inputAt(serverTime, half, first);
-        const target = inFrame(inp.target, inp.side, st, h);
-        return { turn: target ? turnToward(target, h, up, maxRate * dt) : 0, boost: inp.boost };
+        return { want: inp.target && inp.up ? carry(inp.target, inp.up, up) : inp.target, boost: inp.boost };
       },
       holes,
     );
   }
 
-  predict(now: number, rttMs: number, target: Vec3 | null, boost: boolean, holes: Hole[], dt: number, side?: 1 | -1): NetWorm | null {
+  predict(now: number, rttMs: number, target: Vec3 | null, boost: boolean, holes: Hole[], dt: number, up?: Vec3): NetWorm | null {
     const b = this.base;
     if (!b) return null;
-    const live: InputRec = { at: now, target, boost, side };
+    const live: InputRec = { at: now, target, boost, up };
     const sim = this.replay(b, this.baseAt, now, rttMs, live, holes);
 
     if (this.fresh) {
@@ -214,12 +172,12 @@ export class Predictor {
       if (this.prev) {
         const old = this.replay(this.prev, this.prevAt, now, rttMs, live, holes);
         const jump = { x: old.p.x + this.offset.x - sim.p.x, y: old.p.y + this.offset.y - sim.p.y, z: old.p.z + this.offset.z - sim.p.z };
-        // Big = respawn, or the two predictions disagree on a crossing: snap rather than smear.
-        this.offset = Math.hypot(jump.x, jump.y, jump.z) < 40 && old.side === sim.side ? jump : { x: 0, y: 0, z: 0 };
+        // Big = respawn: snap rather than smear.
+        this.offset = Math.hypot(jump.x, jump.y, jump.z) < 40 ? jump : { x: 0, y: 0, z: 0 };
       }
     }
     this.offset = scale(this.offset, Math.exp(-dt * 10));
-    return rebuild(b, sim, this.offset);
+    return rebuild(b, sim, this.offset, holes);
   }
 }
 
@@ -237,7 +195,7 @@ export class Extrapolator {
       if (w.id === skipId || !w.alive || w.far || !w.segments.length) return w;
       seen.add(w.id);
       const p = w.segments[0];
-      const up = scale(normalize(p), Math.hypot(p.x, p.y, p.z) >= CONFIG.planetRadius - CONFIG.shellThickness / 2 ? 1 : -1);
+      const up = surfaceUp(holes, p);
       // Turn rate (rad/s) from how the interpolated heading changed since last frame, smoothed.
       const prev = this.last.get(w.id);
       let rate = 0;
@@ -251,8 +209,8 @@ export class Extrapolator {
       this.last.set(w.id, { h: w.heading, at: now, rate });
       if (lead === 0) return w;
       // Don't assume a full-lock turn lasts the whole lead: ease it off.
-      const sim = run(w, lead, (t, _h, _up, dt, _st) => ({ turn: rate * dt * Math.max(0, 1 - t / 0.5), boost: w.boosting }), holes);
-      return rebuild(w, sim, null);
+      const sim = run(w, lead, (t, _up, dt) => ({ want: null, turn: rate * dt * Math.max(0, 1 - t / 0.5), boost: w.boosting }), holes);
+      return rebuild(w, sim, null, holes);
     });
     for (const id of this.last.keys()) if (!seen.has(id)) this.last.delete(id);
     return out;

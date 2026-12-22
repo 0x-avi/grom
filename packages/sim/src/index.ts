@@ -7,7 +7,6 @@ export { SegmentGrid, type SegRef } from "./segments";
 export {
   canBoost,
   createWorm,
-  headNormal,
   headUp,
   layoutSegments,
   lengthFor,
@@ -41,3 +40,4 @@ export {
 } from "./world";
 export * from "./protocol";
 export { ASHFALL_HOLES, ASHFALL_SCALE } from "./ashfall";
+export * from "./surface";

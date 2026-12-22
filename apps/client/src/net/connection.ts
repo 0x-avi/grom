@@ -14,7 +14,7 @@ import {
 export class Connection {
   onInit: (m: InitMessage) => void = () => {};
   onSnapshot: (m: SnapshotMessage) => void = () => {};
-  onStatus: (s: "connecting" | "open" | "closed") => void = () => {};
+  onStatus: (s: "connecting" | "open" | "closed" | "full") => void = () => {};
   onAccount: (m: AccountMessage) => void = () => {};
   /** Smoothed round-trip time in ms (from ping/pong). */
   rtt = 80;
@@ -37,9 +37,10 @@ export class Connection {
     this.ws.onopen = () => this.onStatus("open");
     clearInterval(this.pinger);
     this.pinger = setInterval(() => this.send({ t: "ping", c: performance.now() }), 1000);
-    this.ws.onclose = () => {
-      this.onStatus("closed");
-      setTimeout(() => this.connect(), 1000); // auto-reconnect (dev server restarts)
+    this.ws.onclose = (e) => {
+      const full = e.code === 1013; // every arena is full: ask again, but less often
+      this.onStatus(full ? "full" : "closed");
+      setTimeout(() => this.connect(), full ? 5000 : 1000); // auto-reconnect (dev server restarts)
     };
     this.ws.onmessage = (e) => {
       if (!(e.data instanceof ArrayBuffer)) return;

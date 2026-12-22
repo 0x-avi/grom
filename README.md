@@ -77,7 +77,8 @@ Tested on devnet: `init_config`, `init_arena`, `join`. Not yet tested on devnet:
 
 ## Netcode
 
-- 30 Hz authoritative tick (about 2 ms per tick with 10 bots and players).
+- 30 Hz authoritative tick (about 12 ms per tick with 8 full arenas on a laptop).
+- One process runs up to 8 separate arenas of at most 10 people, each with its own planet, bots and pot. New players go to the busiest arena with a free seat; a new one opens when all are full, and extras close after a minute empty. Tune with `ARENA_CAPACITY`, `MAX_ARENAS`, `ARENA_IDLE_MS`, `BOTS`.
 - Snapshots: int16 positions against the planet radius. Worms more than about 1,100 units from you are sent as their head only (for the radar).
 - Other worms are drawn about 100 ms in the past, blended between snapshots. Your own worm is predicted forward by snapshot age + RTT using the same turn and speed rules. When the server state arrives, the difference is eased out over a few frames.
 

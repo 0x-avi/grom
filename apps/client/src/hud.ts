@@ -127,6 +127,10 @@ export class Hud {
     while ($("feed").children.length > 4) $("feed").firstChild!.remove();
   }
 
+  setArena(n: number) {
+    $("arena").textContent = n ? `arena ${n} · ` : "";
+  }
+
   setStatus(s: string) {
     $("status").textContent = s;
     ($("status") as HTMLElement).style.display = s ? "block" : "none";

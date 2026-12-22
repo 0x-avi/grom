@@ -29,7 +29,7 @@ const DIR_Q = 32767;
 export type ClientMessage =
   | { t: "hello"; token: string }
   | { t: "join"; stake: number }
-  | { t: "input"; d: [number, number, number] | null; b: boolean; s?: 1 | -1 }
+  | { t: "input"; d: [number, number, number] | null; b: boolean; u?: [number, number, number] }
   | { t: "exit" }
   | { t: "ping"; c: number }
   | { t: "faucet" }
@@ -48,6 +48,8 @@ export interface NetWorm {
   exitLeft: number;
   /** Sent head-only because it is far from you: render it on the radar, not in 3D. */
   far: boolean;
+  /** In or just out of a crater: its head can't be killed right now. */
+  shielded: boolean;
   /** Balance in cents (mass is money). */
   mass: number;
   hue: number;
@@ -87,6 +89,8 @@ export interface InitMessage {
   tick: number;
   holes: Hole[];
   pellets: NetPellet[];
+  /** Which arena (separate planet and pot) you were seated in; 0 if the server doesn't say. */
+  arena: number;
 }
 
 export interface SnapshotMessage {
@@ -150,6 +154,7 @@ class Reader {
       ? new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
       : new DataView(buf);
   }
+  left() { return this.dv.byteLength - this.o; }
   u8() { const v = this.dv.getUint8(this.o); this.o += 1; return v; }
   u16() { const v = this.dv.getUint16(this.o); this.o += 2; return v; }
   u32() { const v = this.dv.getUint32(this.o); this.o += 4; return v; }
@@ -184,7 +189,7 @@ function readPellets(r: Reader): NetPellet[] {
 
 // ---------- encoders (server) ----------
 
-export function encodeInit(yourId: number, tick: number, holes: Hole[], pellets: Pellet[]): Uint8Array {
+export function encodeInit(yourId: number, tick: number, holes: Hole[], pellets: Pellet[], arena = 0): Uint8Array {
   const w = new Writer();
   w.u8(MSG_INIT);
   w.u16(yourId);
@@ -197,6 +202,7 @@ export function encodeInit(yourId: number, tick: number, holes: Hole[], pellets:
     w.f32(h.angle);
   }
   writePellets(w, pellets, pellets.length);
+  w.u16(arena); // last, so older clients simply ignore it
   return w.bytes();
 }
 
@@ -240,7 +246,7 @@ export function encodeSnapshot(
       }
     }
     w.u16(worm.id);
-    w.u8((worm.alive ? 1 : 0) | (worm.boosting ? 2 : 0) | (worm.exitStartTick >= 0 ? 4 : 0) | (far ? 8 : 0));
+    w.u8((worm.alive ? 1 : 0) | (worm.boosting ? 2 : 0) | (worm.exitStartTick >= 0 ? 4 : 0) | (far ? 8 : 0) | (worm.shield > 0 ? 16 : 0));
     w.u32(Math.max(0, Math.round(worm.mass)));
     w.u16(Math.min(65535, exitLeft));
     w.hue(worm.hue);
@@ -295,7 +301,8 @@ export function decodeServerMessage(buf: ArrayBuffer | ArrayBufferView): ServerM
       const dir = { x: r.f32(), y: r.f32(), z: r.f32() };
       holes.push({ dir, angle: r.f32() });
     }
-    return { type: MSG_INIT, yourId, tick, holes, pellets: readPellets(r) };
+    const pellets = readPellets(r);
+    return { type: MSG_INIT, yourId, tick, holes, pellets, arena: r.left() >= 2 ? r.u16() : 0 };
   }
   if (type === MSG_SNAPSHOT) {
     const tick = r.u32();
@@ -318,6 +325,7 @@ export function decodeServerMessage(buf: ArrayBuffer | ArrayBufferView): ServerM
         boosting: (flags & 2) !== 0,
         exiting: (flags & 4) !== 0,
         far: (flags & 8) !== 0,
+        shielded: (flags & 16) !== 0,
         exitLeft,
         mass,
         hue,

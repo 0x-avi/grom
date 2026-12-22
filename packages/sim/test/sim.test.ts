@@ -10,7 +10,6 @@ import {
   splitStake,
   toggleExit,
   cross,
-  headNormal,
   normalize,
   sub,
   kill,
@@ -54,7 +53,7 @@ describe("sim on a sphere", () => {
       const w = createWorld(42);
       const me = spawnWorm(w, 1);
       for (let i = 0; i < 300; i++) {
-        const n = headNormal(me);
+        const n = normalize(me.segments[0]);
         const side = { x: -n.z, y: 0, z: n.x }; // some tangent-ish direction
         setInput(w, 1, { targetDir: i % 120 < 60 ? side : null, boost: i % 50 < 10 });
         step(w);
@@ -69,7 +68,7 @@ describe("sim on a sphere", () => {
     const w = spawnWorm(world, 1);
     for (let i = 0; i < CONFIG.tickRate * 20; i++) {
       // Wiggle and boost a lot.
-      const n = headNormal(w);
+      const n = normalize(w.segments[0]);
       const t = { x: Math.sin(i / 20), y: Math.cos(i / 13), z: Math.sin(i / 7) };
       setInput(world, 1, { targetDir: t, boost: i % 90 < 30 });
       step(world);
@@ -77,7 +76,7 @@ describe("sim on a sphere", () => {
     }
     for (const s of w.segments) expect(onASurface(len(s)) || true).toBe(true);
     expect(onASurface(len(w.segments[0]))).toBe(true);
-    expect(Math.abs(dot(w.heading, headNormal(w)))).toBeLessThan(1e-9);
+    expect(Math.abs(dot(w.heading, normalize(w.segments[0])))).toBeLessThan(1e-9);
     expect(len(w.heading)).toBeCloseTo(1, 9);
   });
 
@@ -223,7 +222,7 @@ describe("sim on a sphere", () => {
     const w = spawnWorm(world, 1, 150);
     const path: { x: number; y: number; z: number }[] = w.trail.map((p) => ({ ...p }));
     for (let i = 0; i < CONFIG.tickRate * 4; i++) {
-      w.input = { targetDir: cross(headNormal(w), w.heading), boost: false }; // tightest turn
+      w.input = { targetDir: cross(normalize(w.segments[0]), w.heading), boost: false }; // tightest turn
       step(world);
       path.push({ ...w.segments[0] });
     }
@@ -247,7 +246,8 @@ describe("sim on a sphere", () => {
     const w = createWorm(1, start, toward, 50, 0.5);
     world.worms.set(1, w);
     let wentIn = false;
-    for (let i = 0; i < CONFIG.tickRate * 3; i++) {
+    // Crawls to the rim, down the tunnel wall (139 units), then out onto the inner surface.
+    for (let i = 0; i < CONFIG.tickRate * 8 && !(wentIn && Math.acos(dot(normalize(w.segments[0]), hole.dir)) > hole.angle); i++) {
       step(world);
       if (Math.abs(len(w.segments[0]) - INNER_RADIUS) < 1e-6) wentIn = true;
     }
@@ -257,8 +257,8 @@ describe("sim on a sphere", () => {
     expect(len(w.segments[0])).toBeCloseTo(INNER_RADIUS, 6);
     expect(dot(normalize(w.segments[0]), hole.dir)).toBeLessThan(Math.cos(hole.angle));
     // Turn around: it goes back through to the outer surface.
-    for (let i = 0; i < CONFIG.tickRate * 3 && len(w.segments[0]) < OUTER_RADIUS - 1; i++) {
-      w.input = { targetDir: sub(scale(hole.dir, INNER_RADIUS), w.segments[0]), boost: false };
+    for (let i = 0; i < CONFIG.tickRate * 8 && len(w.segments[0]) < OUTER_RADIUS - 1e-6; i++) {
+      w.input = { targetDir: w.inCrater ? null : sub(scale(hole.dir, INNER_RADIUS), w.segments[0]), boost: false };
       step(world);
     }
     expect(len(w.segments[0])).toBeCloseTo(OUTER_RADIUS, 6);
