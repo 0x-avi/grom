@@ -21,12 +21,9 @@ interface ActiveWallet {
   disconnect(): Promise<void>;
 }
 
-const BURNER_ID = "throwaway";
-const BURNER_KEY = "hollow-devnet-throwaway";
 const LAST_KEY = "hollow-wallet";
 
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
-const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class ChainWallet {
@@ -52,10 +49,7 @@ export class ChainWallet {
 
   /** Installed wallets (Phantom, Solflare, Backpack… anything that follows the Wallet Standard). */
   choices(): WalletChoice[] {
-    const list: WalletChoice[] = this.installed().map((w) => ({ id: w.name, name: w.name, icon: w.icon }));
-    // Test money only: a key kept in this browser, for people without a wallet.
-    if (this.cluster === "devnet") list.push({ id: BURNER_ID, name: "Throwaway test wallet" });
-    return list;
+    return this.installed().map((w) => ({ id: w.name, name: w.name, icon: w.icon }));
   }
 
   /** Calls back when a wallet extension shows up late. */
@@ -68,7 +62,7 @@ export class ChainWallet {
   }
 
   async connect(id: string) {
-    this.active = id === BURNER_ID ? this.throwaway() : await this.extension(id);
+    this.active = await this.extension(id);
     localStorage.setItem(LAST_KEY, id);
   }
 
@@ -77,7 +71,7 @@ export class ChainWallet {
     const id = localStorage.getItem(LAST_KEY);
     if (!id || !this.choices().some((c) => c.id === id)) return false;
     try {
-      this.active = id === BURNER_ID ? this.throwaway() : await this.extension(id, true);
+      this.active = await this.extension(id, true);
       return true;
     } catch {
       return false;
@@ -89,18 +83,6 @@ export class ChainWallet {
     const a = this.active;
     this.active = null;
     await a?.disconnect().catch(() => {});
-  }
-
-  private throwaway(): ActiveWallet {
-    const saved = localStorage.getItem(BURNER_KEY);
-    const key = saved ? Keypair.fromSecretKey(unb64(saved)) : Keypair.generate();
-    localStorage.setItem(BURNER_KEY, b64(key.secretKey));
-    return {
-      name: "Throwaway test wallet",
-      publicKey: key.publicKey,
-      sign: async (tx) => (tx.partialSign(key), tx),
-      disconnect: async () => {},
-    };
   }
 
   private async extension(id: string, silent = false): Promise<ActiveWallet> {

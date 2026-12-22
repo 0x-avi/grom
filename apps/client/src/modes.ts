@@ -13,7 +13,7 @@ const MAINNET_OPEN = import.meta.env.VITE_MAINNET_ENABLED === "1";
 
 const ABOUT: Record<Mode, string> = {
   demo: "Play against bots with free credits. No wallet needed.",
-  devnet: "Play against people with test USDC on Solana devnet. Real wallet, no real money.",
+  devnet: "Play against people with test USDC on Solana devnet. Set your wallet to devnet; no real money.",
   mainnet: MAINNET_OPEN ? "Real money: stakes come out of your wallet in real USDC on Solana mainnet." : "Real USDC stakes. Not open yet: try devnet, it works the same way.",
 };
 
@@ -177,7 +177,7 @@ export class Modes {
     else if (!choices.some((c) => c.icon)) {
       const p = document.createElement("div");
       p.className = "dim";
-      p.textContent = "No Solana wallet found in this browser (Phantom, Solflare and Backpack all work).";
+      p.textContent = `No Solana wallet found in this browser. Install Phantom, Solflare or Backpack${mode === "devnet" ? " and switch it to devnet" : ""}, or play the demo.`;
       box.append(p);
     }
     for (const c of choices) {
