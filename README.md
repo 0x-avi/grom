@@ -1,6 +1,6 @@
 # GROM
 
-**Play it:** https://hollow-woad-nine.vercel.app (client on Vercel, game server on Railway, program on Solana devnet).
+**Play it:** https://playgrom.vercel.app (client on Vercel, game server on Railway, program on Solana devnet).
 
 **Stake. Grow. Cash out alive.** A real-money worm arena on a hollow planet, built for MagicBlock's Solana Blitz. (The program and packages still carry the working name, Hollow.)
 
@@ -59,6 +59,17 @@ programs/hollow  Anchor 1.2 + MagicBlock ephemeral-rollups-sdk 0.20 + VRF.
 **Money is mass, in whole cents.** The invariant `vault == Σ worm balances + Σ pellet values` is checked after every tick in tests (4,000 chaotic ticks with joins, boosts, deaths, cash-outs and disconnects). The server also logs it every 10 s. There is no entry fee for now: every cent staked goes into play.
 
 ### On-chain design (`programs/hollow`)
+
+Deployed on Solana devnet, played on MagicBlock's Asia devnet rollup (`devnet-as.magicblock.app`):
+
+| Account | Address |
+|---|---|
+| Program | [`3ygM5bYYzP4iD9U6PJTWrUTQzKKqGn4vZ9WFyn9KcVTA`](https://explorer.solana.com/address/3ygM5bYYzP4iD9U6PJTWrUTQzKKqGn4vZ9WFyn9KcVTA?cluster=devnet) |
+| Stake vault | [`GPN1jjfSGEGpwPMfUXBLsJ4yN3LWukvXS2XcDELyobKv`](https://explorer.solana.com/address/GPN1jjfSGEGpwPMfUXBLsJ4yN3LWukvXS2XcDELyobKv?cluster=devnet) |
+| Arena (delegated to the rollup) | [`2aoBwwpt1Zm3B8A3DgN9H9r3zLUyuwT394xY4PVyiVX3`](https://explorer.solana.com/address/2aoBwwpt1Zm3B8A3DgN9H9r3zLUyuwT394xY4PVyiVX3?cluster=devnet) |
+| Config | [`4eUvpLD9niZ9d2KmReutS8LPoXscTmiEcx9SdXaEomXf`](https://explorer.solana.com/address/4eUvpLD9niZ9d2KmReutS8LPoXscTmiEcx9SdXaEomXf?cluster=devnet) |
+| Game server | [`AV6mc1SVfWAqQu7aedX7Yg7UxaEuFmvdBa3wG3YPwKon`](https://explorer.solana.com/address/AV6mc1SVfWAqQu7aedX7Yg7UxaEuFmvdBa3wG3YPwKon?cluster=devnet) |
+| Test USDC mint | [`27TmMatw2pcUcw6iMnahZQA1NaUDth8oChmcg7qyfu17`](https://explorer.solana.com/address/27TmMatw2pcUcw6iMnahZQA1NaUDth8oChmcg7qyfu17?cluster=devnet) |
 
 | Where | Instruction | What it does |
 |---|---|---|
