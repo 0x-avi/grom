@@ -33,11 +33,15 @@ export interface HoleShape {
   cosReach: number;
 }
 
-const shapes = new WeakMap<Hole, HoleShape>();
+/** Worked out once and kept on the opening itself (hidden from copies and JSON): this is asked for constantly. */
+const SHAPE = Symbol("shape");
+type Shaped = Hole & { [SHAPE]?: HoleShape };
 
 export function holeShape(h: Hole): HoleShape {
-  const cached = shapes.get(h);
-  if (cached) return cached;
+  return (h as Shaped)[SHAPE] ?? makeShape(h);
+}
+
+function makeShape(h: Hole): HoleShape {
   const d = h.dir;
   const e1 = normalize(cross(d, Math.abs(d.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 }));
   const e2 = cross(d, e1);
@@ -70,7 +74,7 @@ export function holeShape(h: Hole): HoleShape {
     for (let pass = 0; pass < 10; pass++)
       wall = wall.map((r, i) => (r * 2 + wall[(i + N - 2) % N] + wall[(i + 2) % N]) / 4);
   const shape: HoleShape = { e1, e2, wall, rim, cosReach: Math.cos((Math.max(...wall) + LIP + 1) / OUTER_RADIUS) };
-  shapes.set(h, shape);
+  Object.defineProperty(h, SHAPE, { value: shape });
   return shape;
 }
 
@@ -110,7 +114,8 @@ export function craterAt(holes: Hole[], n: Vec3, margin = 0): number {
   for (let i = 0; i < holes.length; i++) {
     const h = holes[i];
     const c = dot(n, h.dir);
-    if (c < holeShape(h).cosReach && (margin === 0 || Math.acos(Math.min(1, c)) - Math.acos(holeShape(h).cosReach) > margin / OUTER_RADIUS)) continue;
+    const { cosReach } = holeShape(h);
+    if (c < cosReach && (margin === 0 || Math.acos(Math.min(1, c)) - Math.acos(cosReach) > margin / OUTER_RADIUS)) continue;
     const { dist, angle } = holeCoords(h, n);
     if (dist < wallAt(h, angle) + LIP + margin) return i;
   }

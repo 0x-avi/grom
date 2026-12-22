@@ -9,6 +9,10 @@ const MAX_STACK = 3.4;
 /** How high worms glide over a crater's lip and wall, in body radii. */
 const GLIDE_HEIGHT = 0.6;
 
+const BUCKETS = 4096;
+/** Patches that share a bucket only cost an extra distance check. */
+const bucket = (x: number, y: number, z: number) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & (BUCKETS - 1);
+
 /** Works out where each piece of a worm is drawn: on the real rock, climbing over its own body. */
 export class BodyLayout {
   readonly ground: Vec3[] = [];
@@ -18,6 +22,9 @@ export class BodyLayout {
   /** 0 to 1 per piece: its drawn size. Pieces buried under newer passes tuck in instead of poking through. */
   readonly fit = new Float32Array(CONFIG.maxSegments + 1).fill(1);
   private lift = new Float32Array(CONFIG.maxSegments + 1);
+  /** Which pieces are in which patch of space: the newest in each bucket, and a chain through the rest. */
+  private heads = new Int32Array(BUCKETS);
+  private next = new Int32Array(CONFIG.maxSegments + 1);
   private rawLift = new Float32Array(CONFIG.maxSegments + 1);
 
   /** Fills `ground` (where each piece touches down) and `ups` for the first segs.length pieces. */
@@ -52,8 +59,8 @@ export class BodyLayout {
   private tuck(count: number, r: number) {
     const { ground, ups, fit } = this;
     const cell = r * 2.2;
-    const key = (x: number, y: number, z: number) => ((x + 512) * 1024 + (y + 512)) * 1024 + (z + 512);
-    const cells = new Map<number, number[]>();
+    const { heads, next } = this;
+    heads.fill(-1);
     for (let j = 0; j < count; j++) {
       const rj = r * segmentTaper(j, count);
       const g = ground[j];
@@ -65,7 +72,7 @@ export class BodyLayout {
       for (let a = -1; a <= 1; a++)
         for (let b = -1; b <= 1; b++)
           for (let c = -1; c <= 1; c++)
-            for (const i of cells.get(key(kx + a, ky + b, kz + c)) ?? []) {
+            for (let i = heads[bucket(kx + a, ky + b, kz + c)]; i >= 0; i = next[i]) {
               if (j - i < NEIGHBOURS) continue;
               const ri = r * segmentTaper(i, count) * fit[i] * 0.96; // resting on each other, barely pressed in
               const vx = ground[i].x + ups[i].x * r * segmentTaper(i, count) * fit[i] - g.x;
@@ -78,10 +85,9 @@ export class BodyLayout {
       // Too small to read as a body: gone entirely, so it takes no room either.
       fit[j] = size < rj * 0.3 ? 0 : size / rj;
       if (!fit[j]) continue;
-      const k = key(kx, ky, kz);
-      const list = cells.get(k);
-      if (list) list.push(j);
-      else cells.set(k, [j]);
+      const k = bucket(kx, ky, kz);
+      next[j] = heads[k];
+      heads[k] = j;
     }
   }
 
@@ -109,8 +115,8 @@ export class BodyLayout {
   private stack(count: number, r: number) {
     const { ground, ups, lift } = this;
     const cell = r * 2.2;
-    const key = (x: number, y: number, z: number) => ((x + 512) * 1024 + (y + 512)) * 1024 + (z + 512);
-    const cells = new Map<number, number[]>();
+    const { heads, next } = this;
+    heads.fill(-1);
     const raw = this.rawLift;
     for (let i = count - 1; i >= 0; i--) {
       const ri = r * segmentTaper(i, count);
@@ -126,7 +132,7 @@ export class BodyLayout {
       for (let a = -1; a <= 1; a++)
         for (let b = -1; b <= 1; b++)
           for (let c = -1; c <= 1; c++)
-            for (const j of cells.get(key(kx + a, ky + b, kz + c)) ?? []) {
+            for (let j = heads[bucket(kx + a, ky + b, kz + c)]; j >= 0; j = next[j]) {
               if (j - i < NEIGHBOURS) continue;
               const uj = ups[j];
               if (up.x * uj.x + up.y * uj.y + up.z * uj.z < 0.4) continue; // across the gap, not underneath
@@ -137,10 +143,9 @@ export class BodyLayout {
               if (d < touch) best = Math.max(best, raw[j] + Math.sqrt(touch * touch - d * d));
             }
       raw[i] = Math.min(best, r * MAX_STACK);
-      const k = key(kx, ky, kz);
-      const list = cells.get(k);
-      if (list) list.push(i);
-      else cells.set(k, [i]);
+      const k = bucket(kx, ky, kz);
+      next[i] = heads[k];
+      heads[k] = i;
     }
     // Ease on and off the body underneath.
     for (let i = 0; i < count; i++) {

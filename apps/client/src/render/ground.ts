@@ -10,9 +10,13 @@ const H = 256;
 const outer = new Float32Array(W * H);
 const inner = new Float32Array(W * H);
 
+/** Goes up whenever the heights change, so anything placed on the ground knows to look again. */
+export let groundVersion = 0;
+
 /** Records a surface mesh's height (triangle soup, game units) for each direction of the grid. */
 export function bakeGround(pos: Float32Array, base: number) {
   rolled = null;
+  groundVersion++;
   const grid = base === OUTER_RADIUS ? outer : inner;
   const colOf = (lon: number) => ((lon + Math.PI) / (2 * Math.PI)) * W - 0.5;
   const rowOf = (lat: number) => (0.5 - lat / Math.PI) * H - 0.5;

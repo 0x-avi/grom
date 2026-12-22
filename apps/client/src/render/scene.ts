@@ -26,6 +26,8 @@ export function createStage(container: HTMLElement) {
   const halo = document.createElement("div"); // the lobby's glow behind the planet (ui.css)
   halo.id = "halo";
   container.append(skyCanvas, halo, renderer.domElement);
+  /** Share of full resolution being drawn; see `keepUp`. */
+  let quality = 1;
   const sizeSky = () => {
     const b = renderer.getDrawingBufferSize(new THREE.Vector2());
     skyCanvas.width = b.x;
@@ -56,6 +58,31 @@ export function createStage(container: HTMLElement) {
     renderer.setSize(window.innerWidth, window.innerHeight);
     sizeSky();
   });
+
+  const setQuality = (q: number) => {
+    quality = q;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * q);
+    sizeSky();
+  };
+  let frames = 0;
+  let since = performance.now() + 4000; // let everything load first
+  let before = 0; // frame time ahead of the last step down, to see if it helped
+  let settled = false;
+  /** Call every frame. On a computer that can't keep up, draws at a lower resolution, a step at a time, for as long as that helps. */
+  function keepUp(now: number) {
+    if (settled || now < since) return;
+    if (document.hidden || now - since > 6000) [frames, since] = [0, now]; // was in the background
+    if (++frames < 90) return;
+    const ms = (now - since) / frames;
+    [frames, since] = [0, now];
+    if (before && ms > before * 0.92) {
+      setQuality(Math.min(1, quality / 0.8)); // no faster: the resolution isn't the problem
+      settled = true;
+    } else if (ms > 21 && quality > 0.5) {
+      before = ms;
+      setQuality(quality * 0.8);
+    } else before = 0;
+  }
 
   /** Draws the sky for the camera as it is now; call right before rendering the scene. */
   function renderSky(seconds: number) {
@@ -103,7 +130,7 @@ export function createStage(container: HTMLElement) {
     sun.target.position.set(0, 0, 0);
   }
 
-  return { renderer, scene, camera, above, lobbyCamera, renderSky, controlUp, followCamera, snapCamera, screenToWorld, frame };
+  return { renderer, scene, camera, above, lobbyCamera, renderSky, keepUp, controlUp, followCamera, snapCamera, screenToWorld, frame };
 }
 
 function makeAtmosphere(): THREE.Mesh {

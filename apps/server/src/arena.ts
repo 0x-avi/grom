@@ -217,6 +217,7 @@ export class Arena {
 
   private thinkBots() {
     const { world, botIds, botDeadSince } = this;
+    this.bots.hunt(world, botIds, [...this.clients.values()].filter((c) => c.inRound).map((c) => c.id));
     for (const id of botIds) {
       const w = world.worms.get(id);
       if (w?.alive) {

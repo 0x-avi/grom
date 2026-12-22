@@ -224,6 +224,7 @@ function frame(now: number) {
   pelletRenderer.update(pellets.values(), time);
   hud.update(me, worms, myId, { bps: conn.bytesPerSec, up: conn.sentPerSec, rtt: conn.rtt }, ledger, dt);
   if (alive) radar.draw(stage.frame(), worms, holes, myId, time);
+  stage.keepUp(now);
   stage.renderSky(now / 1000);
   stage.renderer.render(stage.scene, stage.camera);
   requestAnimationFrame(frame);

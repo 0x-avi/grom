@@ -18,15 +18,34 @@ export interface WalletChoice {
 interface ActiveWallet {
   name: string;
   publicKey: PublicKey;
-  sign(tx: Transaction): Promise<Transaction>;
+  /** Asks for approval, puts the transaction on Solana, and returns its signature. */
+  send(tx: Transaction): Promise<string>;
   disconnect(): Promise<void>;
 }
 
-/** The Wallet Standard's signing feature. */
-interface SignFeature {
-  "solana:signTransaction": {
-    signTransaction(input: { account: unknown; chain: string; transaction: Uint8Array }): Promise<readonly { signedTransaction: Uint8Array }[]>;
-  };
+interface SignInput {
+  account: unknown;
+  chain: string;
+  transaction: Uint8Array;
+}
+/** The Wallet Standard's two ways to approve a transaction. */
+interface SignFeatures {
+  "solana:signTransaction": { signTransaction(input: SignInput): Promise<readonly { signedTransaction: Uint8Array }[]> };
+  "solana:signAndSendTransaction": { signAndSendTransaction(input: SignInput): Promise<readonly { signature: Uint8Array }[]> };
+}
+
+/** Solana writes signatures in base 58. */
+function base58(bytes: Uint8Array): string {
+  const abc = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  let n = 0n;
+  for (const b of bytes) n = n * 256n + BigInt(b);
+  let out = "";
+  for (; n > 0n; n /= 58n) out = abc[Number(n % 58n)] + out;
+  for (const b of bytes) {
+    if (b) break;
+    out = "1" + out;
+  }
+  return out;
 }
 
 const LAST_KEY = "hollow-wallet";
@@ -104,15 +123,19 @@ export class ChainWallet {
     if (!adapter.publicKey || !("signTransaction" in adapter) || !adapter.signTransaction) throw new Error(`${id} can't sign transactions here`);
     // Ask the wallet directly: the adapter leaves out which network the transaction is for, and the
     // wallet then checks it against whichever one it is set to, and quotes that network's fee.
-    const sign = async (tx: Transaction) => {
+    const send = async (tx: Transaction) => {
       const account = wallet.accounts.find((a) => a.address === adapter.publicKey?.toBase58());
-      const feature = (wallet.features as Partial<SignFeature>)["solana:signTransaction"];
-      if (!account || !feature) throw new Error(`${id} can't sign transactions here`);
-      const transaction = new Uint8Array(tx.serialize({ requireAllSignatures: false, verifySignatures: false }));
-      const [out] = await feature.signTransaction({ account, chain: `solana:${this.cluster}`, transaction });
-      return Transaction.from(out.signedTransaction);
+      const features = wallet.features as Partial<SignFeatures>;
+      const input = { account, chain: `solana:${this.cluster}`, transaction: new Uint8Array(tx.serialize({ requireAllSignatures: false, verifySignatures: false })) };
+      const sender = features["solana:signAndSendTransaction"];
+      const signer = features["solana:signTransaction"];
+      if (!account || !(sender || signer)) throw new Error(`${id} can't sign transactions here`);
+      // MetaMask ignores the network when it only signs (always mainnet), but follows it when it sends too.
+      if (sender && (!signer || /metamask/i.test(id))) return base58((await sender.signAndSendTransaction(input))[0].signature);
+      const [out] = await signer!.signTransaction(input);
+      return this.conn.sendRawTransaction(out.signedTransaction);
     };
-    const active: ActiveWallet = { name: id, publicKey: adapter.publicKey, sign, disconnect: () => adapter.disconnect() };
+    const active: ActiveWallet = { name: id, publicKey: adapter.publicKey, send, disconnect: () => adapter.disconnect() };
     adapter.on("connect", (key) => {
       if (this.active !== active || key.equals(active.publicKey)) return;
       active.publicKey = key;
@@ -154,10 +177,10 @@ export class ChainWallet {
       this.program.join(w.publicKey, cents * UNITS_PER_CENT, this.session.publicKey),
       this.program.delegatePlayer(w.publicKey),
     );
-    note(this.cluster === "devnet" ? "Approve in your wallet. It's on devnet: no real money or fees." : "Approve the stake in your wallet…");
-    const signed = await w.sign(tx);
+    const first = /metamask/i.test(w.name) ? " MetaMask may first ask to allow Solana Devnet." : "";
+    note(this.cluster === "devnet" ? `Approve in your wallet. It's on devnet: no real money or fees.${first}` : "Approve the stake in your wallet…");
+    const signature = await w.send(tx);
     note("Depositing your stake on Solana…");
-    const signature = await this.conn.sendRawTransaction(signed.serialize());
     for (let i = 0; ; i++) {
       const s = (await this.conn.getSignatureStatuses([signature])).value[0];
       if (s?.err) throw new Error("the deposit was rejected on-chain, nothing was taken");
