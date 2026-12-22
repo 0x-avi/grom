@@ -1,7 +1,8 @@
 // From the AshfallSky pack (Sky.mjs): a procedural orbital sky drawn on a 2D canvas behind the game.
 // Pass camera right, up, forward (world-space unit arrays) and vertical FOV in radians.
 // This layer takes no camera position. Place it behind the transparent game canvas.
-function OrbitalSky(canvas,{gallery=true,preview=false}={}){
+// `auto: false` leaves breaking the planets to the caller (see SkyShow in skyShow.ts).
+function OrbitalSky(canvas,{gallery=true,preview=false,auto=true}={}){
  const c=canvas.getContext('2d'),tau=2*Math.PI
  let seed=8234, rnd=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296)
  const {cos,sin,sqrt,exp,max,min,abs}=Math
@@ -153,7 +154,7 @@ function OrbitalSky(canvas,{gallery=true,preview=false}={}){
  let next=preview?1.1:2+Math.random()*3,prev=-1
  function draw(t,right,up,forward,fovy){
  const W=canvas.width,H=canvas.height,F=H*.5/Math.tan(fovy/2),cx=W/2,cy=H/2,scale=Math.min(2.8,Math.max(.72,H/760))
- if(t>=next){
+ if(auto&&t>=next){
  let id=prev<0?(preview?0:Math.floor(Math.random()*2)):1-prev
  let old=state[id].nw,nw=preview?2+id:(old+1+Math.floor(Math.random()*4))%5
  state[id]={start:t,old,nw};prev=id;next=t+(preview?11.4:11+Math.random()*9)
@@ -186,6 +187,9 @@ function OrbitalSky(canvas,{gallery=true,preview=false}={}){
  c.restore()
  }
  draw.breakPlanet=(id,t)=>{if(id!==0&&id!==1)return;let a=state[id];if(t-a.start<10)return;state[id]={start:t,old:a.nw,nw:(a.nw+1+Math.floor(Math.random()*4))%5};prev=id;next=t+11+Math.random()*9}
+ draw.bodies=bodies
+ // Forms planet `id` (0 or 1) at a new place in the sky: direction d, with e its sideways axis.
+ draw.form=(id,t,d,e)=>{bodies[id+1]=[d,e];let k=(state[id].nw+1+Math.floor(Math.random()*4))%5;state[id]={start:t-7.6,old:k,nw:k}}
  draw.setGalaxy=value=>show=!!value
  draw.fromCamera=(seconds,camera)=>{
  camera.updateWorldMatrix(true,false)

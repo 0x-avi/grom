@@ -62,7 +62,9 @@ wss.on("connection", (ws, req) => {
     switch (msg.t) {
       case "hello":
         client.token = String(msg.token).slice(0, 64);
+        client.boardSeen = -1; // now we know which row is theirs
         arena.sendAccount(client);
+        arena.announceNames();
         break;
       case "join":
         arena.join(client, msg.stake);

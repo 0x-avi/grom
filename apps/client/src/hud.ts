@@ -1,4 +1,4 @@
-import { CONFIG, MID_RADIUS, splitStake, type Ledger, type NetWorm } from "@worm/sim";
+import { CONFIG, MID_RADIUS, splitStake, type BoardRow, type Ledger, type NetWorm } from "@worm/sim";
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -7,8 +7,25 @@ export const FIRST_PLAYER_ID = 100;
 
 export const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
+let names: Record<number, string> = {};
+export const setNames = (n: Record<number, string>) => (names = n);
+
 export function wormLabel(id: number): string {
-  return id < FIRST_PLAYER_ID ? `bot #${id}` : `player #${id}`;
+  return id < FIRST_PLAYER_ID ? `bot #${id}` : (names[id] ?? `player #${id}`);
+}
+
+const el = (tag: string, cls: string, text = "") => {
+  const e = document.createElement(tag);
+  e.className = cls;
+  e.textContent = text;
+  return e;
+};
+
+export interface Win {
+  payout: number;
+  stake: number;
+  seconds: number;
+  kills: number;
 }
 
 export class Hud {
@@ -74,8 +91,10 @@ export class Hud {
 
   /** One line under the Play button: progress, or what went wrong. */
   setNote(text: string, error = false) {
-    $("note").textContent = text;
-    $("note").className = error ? "error" : text ? "progress" : "";
+    for (const id of ["note", "winNote"]) {
+      $(id).textContent = text;
+      $(id).className = error ? "error" : text ? "progress" : "";
+    }
   }
 
   /** Clears a progress line that has finished, but leaves errors and payouts up. */
@@ -84,16 +103,62 @@ export class Hud {
   }
 
   setPaid(cents: number, signature: string, refund: boolean, devnet: boolean) {
-    const a = document.createElement("a");
-    a.href = `https://explorer.solana.com/tx/${encodeURIComponent(signature)}${devnet ? "?cluster=devnet" : ""}`;
-    a.target = "_blank";
-    a.rel = "noreferrer";
-    a.textContent = "see it on Solana";
-    $("note").replaceChildren(refund ? `Your last round was cut short, so ${usd(cents)} was returned. ` : `${usd(cents)} is in your wallet: `, a);
-    $("note").className = "paid";
+    for (const id of ["note", "winNote"]) {
+      const a = document.createElement("a");
+      a.href = `https://explorer.solana.com/tx/${encodeURIComponent(signature)}${devnet ? "?cluster=devnet" : ""}`;
+      a.target = "_blank";
+      a.rel = "noreferrer";
+      a.textContent = "see it on Solana";
+      $(id).replaceChildren(refund ? `Your last round was cut short, so ${usd(cents)} was returned. ` : `${usd(cents)} is in your wallet: `, a);
+      $(id).className = "paid";
+    }
+  }
+
+  /** The payoff: shown right after a cash-out, until they play again. */
+  showVictory(w: Win) {
+    $("winAmount").textContent = usd(w.payout);
+    const gain = w.payout - w.stake;
+    $("winGain").textContent = `${gain >= 0 ? "+" : "−"}${usd(Math.abs(gain))}`;
+    $("winGain").className = gain >= 0 ? "up" : "down";
+    $("winTime").textContent = `${Math.floor(w.seconds / 60)}:${String(Math.floor(w.seconds % 60)).padStart(2, "0")}`;
+    $("winKills").textContent = String(w.kills);
+    const coins = $("coins");
+    coins.replaceChildren();
+    for (let i = 0; i < 36; i++) {
+      const c = el("i", "");
+      c.style.cssText = `left:${Math.random() * 100}%;animation-delay:${Math.random() * 1.2}s;animation-duration:${2 + Math.random() * 1.6}s`;
+      coins.append(c);
+    }
+    $("result").textContent = "";
+    $("lobby").style.visibility = "hidden";
+    $("victory").style.display = "flex";
+    $("again").focus();
+  }
+
+  hideVictory() {
+    $("victory").style.display = "none";
+    $("lobby").style.visibility = "visible";
+  }
+
+  get victoryShown() {
+    return $("victory").style.display === "flex";
+  }
+
+  /** Best cash-outs in this mode, beside the lobby card. */
+  setBoard(rows: BoardRow[]) {
+    const body = $("payoutRows");
+    body.replaceChildren();
+    $("payoutEmpty").style.display = rows.length ? "none" : "block";
+    $("payoutTable").style.display = rows.length ? "table" : "none";
+    rows.forEach((r, i) => {
+      const tr = el("tr", r.you ? "me" : r.bot ? "bot" : "");
+      for (const t of [String(i + 1), r.you ? "you" : r.name, usd(r.best), usd(r.total), String(r.kills)]) tr.append(el("td", "", t));
+      body.append(tr);
+    });
   }
 
   showLobby(show: boolean, result?: { kind: "win" | "lose"; text: string }) {
+    $("board").style.display = show ? "none" : "block";
     ($("lobby") as HTMLElement).style.display = show ? "flex" : "none";
     for (const id of ["stats", "help"]) ($(id) as HTMLElement).style.display = show ? "none" : "block";
     if (result) {
@@ -152,12 +217,37 @@ export class Hud {
     }
   }
 
+  private addToFeed(row: HTMLElement) {
+    const feed = $("feed");
+    feed.append(row);
+    setTimeout(() => row.remove(), 6000);
+    while (feed.children.length > 5) feed.firstChild!.remove();
+  }
+
   feed(text: string) {
-    const el = document.createElement("div");
-    el.textContent = text;
-    $("feed").appendChild(el);
-    setTimeout(() => el.remove(), 5000);
-    while ($("feed").children.length > 4) $("feed").firstChild!.remove();
+    this.addToFeed(el("div", "", text));
+  }
+
+  /** Who killed whom, at the top of the screen. Your own kills and death stand out. */
+  killFeed(victimId: number, killerId: number, cents: number, myId: number) {
+    const name = (id: number) => (id === myId ? "You" : wormLabel(id));
+    const row = el("div", killerId === myId ? "mykill" : victimId === myId ? "mydeath" : "");
+    if (killerId) row.append(el("b", "", name(killerId)), " killed ", el("b", "", victimId === myId ? "you" : name(victimId)));
+    else row.append(el("b", "", name(victimId)), " died");
+    row.append(el("span", "dim", ` ${usd(cents)} spilled`));
+    this.addToFeed(row);
+    if (killerId === myId) this.banner(`You killed ${wormLabel(victimId)}`, `${usd(cents)} spilled. Go eat it.`);
+  }
+
+  private bannerTimer: ReturnType<typeof setTimeout> | undefined;
+  private banner(title: string, sub: string) {
+    const b = $("banner");
+    b.replaceChildren(el("div", "t", title), el("div", "", sub));
+    b.classList.remove("on");
+    void b.offsetWidth; // restart the animation
+    b.classList.add("on");
+    clearTimeout(this.bannerTimer);
+    this.bannerTimer = setTimeout(() => b.classList.remove("on"), 2400);
   }
 
   setArena(n: number) {

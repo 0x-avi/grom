@@ -67,6 +67,7 @@ export class Modes {
     this.settling = false;
     this.hud.setNote("");
     this.hud.setCredits(0);
+    this.hud.setBoard([]);
     this.render();
     if (mode === "mainnet" && !MAINNET_OPEN) return; // nothing to connect to; keep the current view behind the menu
     this.conn.open(urlFor(mode));

@@ -1,4 +1,5 @@
 import { Arena, type StakedRounds } from "./arena";
+import { Leaderboard } from "./leaderboard";
 import type { LedgerBackend } from "./ledger";
 
 export interface LobbyOptions {
@@ -14,6 +15,7 @@ export interface LobbyOptions {
 /** The arenas of one mode. Opens another when all are full, and closes extras once they've been empty a while. */
 export class Lobby {
   readonly arenas = new Map<number, Arena>();
+  private readonly board = new Leaderboard();
 
   constructor(
     private readonly opts: LobbyOptions,
@@ -31,7 +33,7 @@ export class Lobby {
     let n = 1;
     while (this.arenas.has(n)) n++;
     const { seed, capacity, botCount, botPotCap } = this.opts;
-    const arena = new Arena(n, this.ledger, { seed: (seed + n * 7919) | 0, capacity, botCount, botPotCap }, this.staked);
+    const arena = new Arena(n, this.ledger, { seed: (seed + n * 7919) | 0, capacity, botCount, botPotCap }, this.board, this.staked);
     this.arenas.set(n, arena);
     console.log(`${this.name} arena ${n} opened (${this.arenas.size} open)`);
     return arena;

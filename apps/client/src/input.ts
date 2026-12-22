@@ -1,7 +1,7 @@
 const HANDLED = new Set([
   "KeyW", "KeyA", "KeyS", "KeyD",
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-  "Space", "KeyE", "KeyR", "KeyK", "Enter",
+  "Space", "KeyE", "KeyR", "KeyK", "KeyM", "Enter",
 ]);
 
 export interface ScreenInput {

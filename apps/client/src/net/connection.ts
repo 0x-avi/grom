@@ -8,6 +8,7 @@ import {
   type ChainNotice,
   type ClientMessage,
   type InitMessage,
+  type LobbyNotice,
   type SnapshotMessage,
 } from "@worm/sim";
 
@@ -17,7 +18,7 @@ export class Connection {
   onSnapshot: (m: SnapshotMessage) => void = () => {};
   onStatus: (s: "connecting" | "open" | "closed" | "full" | "off") => void = () => {};
   onAccount: (m: AccountMessage) => void = () => {};
-  onNotice: (m: ChainNotice) => void = () => {};
+  onNotice: (m: ChainNotice | LobbyNotice) => void = () => {};
   /** Smoothed round-trip time in ms (from ping/pong). */
   rtt = 80;
 

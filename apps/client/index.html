@@ -22,12 +22,43 @@
       #help { left: 12px; bottom: 12px; font-size: 12px; opacity: .75; padding: 6px 10px; }
       #help b { color: var(--gold); }
       #status { top: 50%; left: 50%; transform: translate(-50%,-50%); background: rgba(120,20,30,.8); padding: 8px 14px; border-radius: 8px; font-size: 14px; display: none; z-index: 5; }
-      #exitbar { left: 50%; top: 70px; transform: translateX(-50%); width: 360px; padding: 10px 14px; text-align: center; display: none; border-color: rgba(255,200,60,.5); }
+      #exitbar { left: 50%; top: 172px; transform: translateX(-50%); width: 360px; padding: 10px 14px; text-align: center; display: none; border-color: rgba(255,200,60,.5); }
       #exitbar .t { color: var(--gold); font-size: 15px; font-weight: 700; }
       .bar { height: 8px; background: rgba(255,255,255,.12); border-radius: 4px; overflow: hidden; margin-top: 6px; }
       .bar > div { height: 100%; background: var(--gold); width: 0%; transition: width .1s linear; }
-      #feed { left: 50%; bottom: 14px; transform: translateX(-50%); font-size: 12px; text-align: center; line-height: 1.6; }
-      #lobby { inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: auto; background: radial-gradient(ellipse at center, rgba(5,7,11,.25), rgba(5,7,11,.75)); }
+      #feed { left: 50%; top: 12px; transform: translateX(-50%); font-size: 12px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 4px; z-index: 3; white-space: nowrap; }
+      #feed > div { background: var(--panel); border-radius: 6px; padding: 3px 10px; animation: feed 6s forwards; }
+      #feed .mykill { background: rgba(255,200,60,.2); color: var(--gold); } #feed .mydeath { background: rgba(200,40,40,.35); }
+      @keyframes feed { 0% { opacity: 0; } 4%, 80% { opacity: 1; } 100% { opacity: 0; } }
+      #banner { left: 50%; top: 27%; transform: translateX(-50%); text-align: center; opacity: 0; text-shadow: 0 2px 12px #000; font-size: 14px; }
+      #banner .t { font-size: 26px; font-weight: 700; color: var(--gold); }
+      #banner.on { animation: banner 2.4s ease-out; }
+      @keyframes banner { 0% { opacity: 0; transform: translateX(-50%) scale(.9); } 10%, 70% { opacity: 1; transform: translateX(-50%); } 100% { opacity: 0; transform: translateX(-50%); } }
+      #payouts { width: 330px; padding: 20px 22px; align-self: center; font-size: 12px; box-sizing: border-box; }
+      #payouts h2 { margin: 0 0 12px; font-size: 16px; }
+      #payouts table { width: 100%; border-collapse: collapse; }
+      #payouts th { font-weight: 400; opacity: .6; text-align: right; padding: 0 0 6px 8px; } #payouts td { text-align: right; padding: 5px 0 5px 8px; border-top: 1px solid rgba(255,255,255,.07); }
+      #payouts th:nth-child(-n+2), #payouts td:nth-child(-n+2) { text-align: left; } #payouts td:first-child, #payouts th:first-child { padding-left: 0; opacity: .6; }
+      #payouts td:nth-child(3) { color: var(--gold); } #payouts .bot { opacity: .65; } #payouts .me { color: #7ee787; }
+      @media (max-width: 860px) { #payouts { display: none; } }
+      /* No room between the corner panels: go below them. */
+      @media (max-width: 1300px) { #exitbar { top: 196px !important; } #feed { top: 290px !important; } }
+      #victory { inset: 0; display: none; align-items: center; justify-content: center; pointer-events: auto; z-index: 6; overflow: hidden; background: radial-gradient(ellipse at center, rgba(60,42,6,.72), rgba(5,7,11,.92)); }
+      #winCard { position: relative; text-align: center; width: 420px; }
+      #winCard h2 { margin: 0; font-size: 22px; font-weight: 600; }
+      #winAmount { font-size: 76px; font-weight: 700; color: var(--gold); line-height: 1.2; animation: win .5s cubic-bezier(.2,.9,.3,1.2); }
+      @keyframes win { from { transform: scale(.6); opacity: 0; } }
+      #winStats { display: grid; grid-template-columns: repeat(3, 1fr); margin: 14px 0 20px; }
+      #winStats b { display: block; font-size: 20px; } #winStats span { font-size: 12px; opacity: .7; }
+      #winGain.up { color: #7ee787; } #winGain.down { color: #ff7b72; }
+      #winNote { font-size: 12px; min-height: 18px; margin-bottom: 14px; color: var(--cyan); } #winNote.error { color: #ff7b72; } #winNote.paid { color: #7ee787; } #winNote a { color: inherit; }
+      #again { width: 100%; font-size: 16px; font-weight: 700; padding: 13px 0; background: rgba(255,200,60,.2); border-color: rgba(255,200,60,.7); }
+      #toLobby { border: 0; background: none; font-size: 12px; opacity: .75; margin-top: 8px; padding: 6px 12px; }
+      #coins i { position: absolute; top: -20px; width: 10px; height: 10px; border-radius: 50%; background: var(--gold); opacity: 0; animation: coin 3s linear; }
+      @keyframes coin { 0% { opacity: 1; transform: none; } 90% { opacity: .9; } 100% { opacity: 0; transform: translateY(105vh) rotateY(900deg); } }
+      #mute { pointer-events: auto; font-size: 12px; padding: 6px 10px; left: 12px; bottom: 48px; z-index: 5; }
+      @media (prefers-reduced-motion: reduce) { #coins { display: none; } #winAmount, #banner.on { animation-timing-function: step-end; } }
+      #lobby { inset: 0; display: flex; gap: 14px; align-items: center; justify-content: center; pointer-events: auto; background: radial-gradient(ellipse at center, rgba(5,7,11,.25), rgba(5,7,11,.75)); }
       #card { padding: 26px 30px; width: 400px; text-align: center; }
       #card h1 { margin: 0; font-size: 40px; letter-spacing: .04em; }
       #card h1 span { color: var(--cyan); }
@@ -72,7 +103,9 @@
     <div id="board" class="hud panel"><h3>Richest worms</h3><div id="rows"></div></div>
     <canvas id="radar" class="hud"></canvas>
     <div id="exitbar" class="hud panel"><div class="t" id="exitText">Cashing out…</div><div class="bar"><div id="exitFill"></div></div><div class="dim" style="font-size:11px;margin-top:6px">Everyone can see you on their radar. Survive! (E to cancel)</div></div>
-    <div id="feed" class="hud"></div>
+    <div id="feed" class="hud" aria-live="polite"></div>
+    <div id="banner" class="hud"></div>
+    <button id="mute" class="hud"></button>
     <div id="status" class="hud"></div>
     <div id="help" class="hud panel">WASD / arrows steer · Space boost (burns money) · <b>E cash out</b> (survive 30 s) · rings are holes to the inner world</div>
 
@@ -103,6 +136,30 @@
           <li>Press E to cash out: survive 30 s while everyone sees you on the radar.</li>
         </ol>
         <div id="ledger"></div>
+      </div>
+      <div id="payouts" class="panel">
+        <h2>Biggest cash-outs</h2>
+        <table id="payoutTable" style="display:none">
+          <thead><tr><th>#</th><th>Player</th><th>Best</th><th>Total</th><th>Kills</th></tr></thead>
+          <tbody id="payoutRows"></tbody>
+        </table>
+        <div id="payoutEmpty" class="dim">Nobody has cashed out yet. Be the first.</div>
+      </div>
+    </div>
+
+    <div id="victory" class="hud" role="dialog" aria-label="Cashed out">
+      <div id="coins" aria-hidden="true"></div>
+      <div id="winCard">
+        <h2>You made it out</h2>
+        <div id="winAmount">$0.00</div>
+        <div id="winStats">
+          <div><b id="winGain"></b><span>vs. stake</span></div>
+          <div><b id="winTime"></b><span>survived</span></div>
+          <div><b id="winKills"></b><span>kills</span></div>
+        </div>
+        <div id="winNote" role="status"></div>
+        <button id="again">Play again</button>
+        <button id="toLobby">Change stake</button>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

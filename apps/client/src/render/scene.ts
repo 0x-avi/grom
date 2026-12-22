@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { ASHFALL_HOLES, CONFIG, INNER_RADIUS, MID_RADIUS, OUTER_RADIUS, carry, normalize, rockDistance, surfaceUp, tangent, walk, type Vec3 } from "@worm/sim";
 import { loadAshfall } from "./planet";
 import { OrbitalSky } from "./orbitalSky";
+import { SkyShow } from "./skyShow";
 
 /** The camera leans toward where the worm will be this many seconds from now, so you see over a crater's lip early. */
 const LOOK_AHEAD = 0.2;
@@ -35,7 +36,8 @@ export function createStage(container: HTMLElement) {
     skyCanvas.height = b.y;
   };
   sizeSky();
-  const drawSky = OrbitalSky(skyCanvas);
+  const drawSky = OrbitalSky(skyCanvas, { auto: false });
+  const show = new SkyShow(drawSky);
 
   const scene = new THREE.Scene();
   scene.background = null;
@@ -61,6 +63,7 @@ export function createStage(container: HTMLElement) {
 
   /** Draws the sky for the camera as it is now; call right before rendering the scene. */
   function renderSky(seconds: number) {
+    show.update(seconds, camera);
     drawSky.fromCamera(seconds, camera);
   }
 

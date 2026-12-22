@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { WebSocket } from "ws";
 import {
   CONFIG,
@@ -15,12 +16,14 @@ import {
   setInput,
   step,
   toggleExit,
+  type LobbyNotice,
   type NetDeath,
   type NetExit,
   type SnapshotWorm,
   type WormInput,
 } from "@worm/sim";
 import { Bots } from "./bots";
+import type { Leaderboard } from "./leaderboard";
 import type { LedgerBackend } from "./ledger";
 
 const BOT_REJOIN_SEC = 3;
@@ -36,6 +39,17 @@ export interface Client {
   inRound: boolean;
   /** On-chain modes: the Solana wallet that staked. */
   wallet: string | null;
+  /** The leaderboard version this client last got. */
+  boardSeen: number;
+}
+
+/** Who a client is on the leaderboard: their staking wallet, or their demo token (never shown). */
+const keyOf = (c: Client) => c.wallet ?? c.token;
+
+function nameOf(c: Client): string {
+  if (c.wallet) return `${c.wallet.slice(0, 4)}…${c.wallet.slice(-4)}`;
+  if (c.token) return `guest ${createHash("sha256").update(c.token).digest("hex").slice(0, 4)}`;
+  return `player #${c.id}`;
 }
 
 /** Told about everything that changes a staked player's money, so it can be mirrored on-chain. */
@@ -75,6 +89,7 @@ export class Arena {
     /** Demo credits, or null when the money is on-chain. */
     private readonly ledger: LedgerBackend | null,
     private readonly opts: ArenaOptions,
+    private readonly board: Leaderboard,
     private readonly staked: StakedRounds | null = null,
   ) {
     this.world = createWorld(opts.seed);
@@ -103,11 +118,29 @@ export class Arena {
   }
 
   connect(ws: WebSocket): Client {
-    const client: Client = { id: this.takeId(), ws, token: null, inRound: false, wallet: null };
+    const client: Client = { id: this.takeId(), ws, token: null, inRound: false, wallet: null, boardSeen: -1 };
     this.clients.set(client.id, client);
     this.emptySince = null;
     ws.send(encodeInit(client.id, this.world.tick, this.world.holes, [...this.world.pellets.all()], this.number));
+    this.announceNames();
     return client;
+  }
+
+  private tell(c: Client, msg: LobbyNotice) {
+    if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify(msg));
+  }
+
+  /** Call when someone arrives or becomes known, so kill messages can say who's who. */
+  announceNames() {
+    const names = Object.fromEntries([...this.clients.values()].map((c) => [c.id, nameOf(c)]));
+    for (const c of this.clients.values()) this.tell(c, { t: "names", names });
+  }
+
+  private who(id: number): [key: string, name: string, bot: boolean] | null {
+    if (this.botIds.has(id)) return [`bot${id}`, `bot #${id}`, true];
+    const c = this.clients.get(id);
+    const key = c && keyOf(c);
+    return key ? [key, nameOf(c), false] : null;
   }
 
   /** Leaving without cashing out = death: your money spills (rule Q5 default). */
@@ -140,6 +173,7 @@ export class Arena {
     joinWorld(this.world, c.id, stake);
     c.inRound = true;
     this.sendAccount(c);
+    this.announceNames();
     console.log(`arena ${this.number}: player ${c.id} joined with ${(stake / 100).toFixed(2)}`);
   }
 
@@ -198,8 +232,16 @@ export class Arena {
     const exits: NetExit[] = [];
     const roundOver: Client[] = [];
     for (const ev of events) {
-      if (ev.type === "death") deaths.push({ victimId: ev.wormId, killerId: ev.killerId, mass: ev.mass });
-      if (ev.type === "exit") exits.push({ wormId: ev.wormId, payout: ev.payout });
+      if (ev.type === "death") {
+        deaths.push({ victimId: ev.wormId, killerId: ev.killerId, mass: ev.mass });
+        const killer = ev.killerId ? this.who(ev.killerId) : null;
+        if (killer) this.board.killed(...killer);
+      }
+      if (ev.type === "exit") {
+        exits.push({ wormId: ev.wormId, payout: ev.payout });
+        const winner = this.who(ev.wormId);
+        if (winner) this.board.paid(...winner, ev.payout);
+      }
       if (ev.type === "death" || ev.type === "exit") {
         const c = this.clients.get(ev.wormId);
         if (c) {
@@ -232,6 +274,12 @@ export class Arena {
     }
     // Wallet updates go after the snapshot, so the client knows how the round ended first.
     for (const c of roundOver) this.sendAccount(c);
+    // The leaderboard is only on the lobby screen, so nobody gets it mid-round.
+    for (const c of this.clients.values()) {
+      if (c.inRound || c.boardSeen === this.board.version) continue;
+      c.boardSeen = this.board.version;
+      this.tell(c, { t: "board", rows: this.board.top(keyOf(c)) });
+    }
     // Players who died or cashed out drop off the worm list once everyone has been told.
     for (const ev of events) if (ev.type === "death" || ev.type === "exit") if (!this.botIds.has(ev.wormId)) forgetWorm(world, ev.wormId);
   }

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { ASHFALL_HOLES, radiusFor, type Hole, type Ledger, type NetPellet, type NetWorm } from "@worm/sim";
-import { Hud, usd, wormLabel } from "./hud";
+import { Hud, setNames, usd, wormLabel } from "./hud";
 import { Input } from "./input";
 import { Connection } from "./net/connection";
 import { Interpolator } from "./net/interp";
@@ -8,6 +8,7 @@ import { Extrapolator, Predictor } from "./net/predict";
 import { Modes, savedMode, urlFor } from "./modes";
 import { Radar } from "./radar";
 import { PelletRenderer } from "./render/pellets";
+import { Sfx } from "./sfx";
 import { createStage } from "./render/scene";
 import { WormRenderer } from "./render/worm";
 
@@ -40,7 +41,22 @@ let lastResult: { kind: "win" | "lose"; text: string } | undefined;
 const pellets = new Map<number, NetPellet>();
 const conn = new Connection(urlFor(savedMode()));
 const modes = new Modes(hud, conn);
-conn.onNotice = (m) => modes.onNotice(m);
+conn.onNotice = (m) => {
+  if (m.t === "names") setNames(m.names);
+  else if (m.t === "board") hud.setBoard(m.rows);
+  else modes.onNotice(m);
+};
+
+const sfx = new Sfx();
+const muteButton = document.getElementById("mute")!;
+const showMute = () => (muteButton.textContent = sfx.muted ? "Sound off (M)" : "Sound on (M)");
+const toggleMute = () => (sfx.toggleMute(), showMute());
+muteButton.onclick = () => (toggleMute(), muteButton.blur());
+showMute();
+
+/** This round so far, for the victory screen. */
+let round = { stake: 0, startedAt: 0, kills: 0 };
+let lastMass = 0;
 
 let wasFull = false;
 conn.onStatus = (s) => {
@@ -70,6 +86,11 @@ conn.onInit = (m) => {
 
 conn.onAccount = (m) => {
   if (!modes.onChain) hud.setCredits(m.credits);
+  if (m.playing && !playing) {
+    round = { stake: hud.stake, startedAt: performance.now(), kills: 0 };
+    lastMass = Infinity; // don't play the eat sound for the starting money
+    hud.hideVictory();
+  }
   if (m.playing) modes.seated();
   else if (playing) modes.roundOver();
   if (playing && !m.playing) hud.showLobby(true, lastResult);
@@ -85,14 +106,26 @@ conn.onSnapshot = (m) => {
   for (const p of m.pelletsAdded) pellets.set(p.id, p);
   for (const id of m.pelletsRemoved) pellets.delete(id);
   for (const d of m.deaths) {
+    hud.killFeed(d.victimId, d.killerId, d.mass, myId);
     if (d.victimId === myId) {
-      lastResult = { kind: "lose", text: d.killerId ? `${wormLabel(d.killerId)} cut you off. ${usd(d.mass)} spilled where you died.` : `You died. ${usd(d.mass)} spilled.` };
-    } else if (d.killerId === myId) hud.feed(`You cut off ${wormLabel(d.victimId)} — ${usd(d.mass)} spilled`);
-    else if (d.mass >= 300) hud.feed(`${wormLabel(d.victimId)} died with ${usd(d.mass)}`);
+      lastResult = { kind: "lose", text: d.killerId ? `${wormLabel(d.killerId)} killed you. ${usd(d.mass)} spilled where you died.` : `You died. ${usd(d.mass)} spilled.` };
+      sfx.death();
+    } else if (d.killerId === myId) {
+      round.kills++;
+      sfx.kill();
+    }
   }
   for (const e of m.exits) {
-    if (e.wormId === myId) lastResult = { kind: "win", text: `Cashed out ${usd(e.payout)}!` };
-    else hud.feed(`${wormLabel(e.wormId)} escaped with ${usd(e.payout)}`);
+    if (e.wormId === myId) {
+      lastResult = undefined;
+      hud.showVictory({ payout: e.payout, stake: round.stake, seconds: (performance.now() - round.startedAt) / 1000, kills: round.kills });
+      sfx.victory();
+    } else hud.feed(`${wormLabel(e.wormId)} escaped with ${usd(e.payout)}`);
+  }
+  const mine = m.worms.find((w) => w.id === myId);
+  if (mine?.alive) {
+    if (mine.mass > lastMass) sfx.eat();
+    lastMass = mine.mass;
   }
 };
 
@@ -101,6 +134,13 @@ hud.onPlay = (stake) => {
   if (modes.onChain) void modes.play(stake);
   else conn.send({ t: "join", stake });
 };
+/** From the victory screen: straight into another round with the same stake, or to the lobby if that can't start yet. */
+function playAgain() {
+  hud.hideVictory();
+  if (!modes.onChain && hud.credits >= hud.stake) hud.onPlay(hud.stake);
+}
+document.getElementById("again")!.onclick = playAgain;
+document.getElementById("toLobby")!.onclick = () => hud.hideVictory();
 hud.onFaucet = () => conn.send({ t: "faucet" });
 
 // ---- input → server ----
@@ -152,7 +192,11 @@ function frame(now: number) {
   const me: NetWorm | undefined = worms.find((w) => w.id === myId);
   const alive = !!me?.alive && me.segments.length > 0 && !me.far;
 
-  if (hud.lobbyShown && input.consumePressed("Enter")) hud.onPlay(hud.stake);
+  if (input.consumePressed("KeyM")) toggleMute();
+  if (input.consumePressed("Enter")) {
+    if (hud.victoryShown) playAgain();
+    else if (hud.lobbyShown) hud.onPlay(hud.stake);
+  }
   if (alive && input.consumePressed("KeyE")) conn.send({ t: "exit" });
   if (alive && input.consumePressed("KeyK")) conn.send({ t: "kill" });
 
@@ -178,6 +222,7 @@ function frame(now: number) {
     }
   }
   wasAlive = alive;
+  sfx.boost(alive && me!.boosting);
 
   wormRenderer.update(worms, time, stage.camera.position);
   pelletRenderer.update(pellets.values(), time);

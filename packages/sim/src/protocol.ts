@@ -38,7 +38,24 @@ export type ClientMessage =
   | { t: "staked"; wallet: string; proof: string }
   | { t: "kill" };
 
-/** On-chain modes only: sent as JSON text, everything else from the server is binary. */
+export interface BoardRow {
+  name: string;
+  bot: boolean;
+  you: boolean;
+  /** Biggest single cash-out, and everything cashed out, in cents. */
+  best: number;
+  total: number;
+  kills: number;
+}
+
+/** Sent as JSON text; everything else from the server is binary. */
+export type LobbyNotice =
+  /** What to call the people in this arena, by worm id. */
+  | { t: "names"; names: Record<number, string> }
+  /** Top cash-outs in this mode since the server started. */
+  | { t: "board"; rows: BoardRow[] };
+
+/** On-chain modes only, also JSON text. */
 export type ChainNotice =
   /** Sign this with your session key to take the seat you staked for. */
   | { t: "nonce"; nonce: string }
