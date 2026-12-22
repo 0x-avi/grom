@@ -1,0 +1,108 @@
+import * as THREE from "three";
+import { ASHFALL_HOLES, CONFIG, rockDistance, segmentTaper, surfaceUp, type Vec3 } from "@worm/sim";
+import { toGround } from "./ground";
+
+/** Pieces this close along the body overlap by design; only farther ones can cross over each other. */
+const NEIGHBOURS = 8;
+/** Tallest pile of its own body a worm climbs, in body radii. */
+const MAX_STACK = 3.4;
+
+/** Works out where each piece of a worm is drawn: on the real rock, climbing over its own body. */
+export class BodyLayout {
+  readonly ground: Vec3[] = [];
+  readonly ups: THREE.Vector3[] = [];
+  private lift = new Float32Array(CONFIG.maxSegments + 1);
+  private rawLift = new Float32Array(CONFIG.maxSegments + 1);
+
+  /** Fills `ground` (where each piece touches down) and `ups` for the first segs.length pieces. */
+  place(segs: Vec3[], r: number) {
+    const { ground, ups, lift } = this;
+    while (ground.length < segs.length) {
+      ground.push({ x: 0, y: 0, z: 0 });
+      ups.push(new THREE.Vector3());
+    }
+    for (let i = 0; i < segs.length; i++) {
+      toGround(segs[i], ground[i], r * segmentTaper(i, segs.length));
+      const u = surfaceUp(ASHFALL_HOLES, segs[i]);
+      ups[i].set(u.x, u.y, u.z);
+    }
+    this.stack(segs.length, r);
+    for (let i = 0; i < segs.length; i++) if (lift[i] > 0) lift[i] = this.room(i, r * segmentTaper(i, segs.length), lift[i]);
+    for (let i = 0; i < segs.length; i++) {
+      ground[i].x += ups[i].x * lift[i];
+      ground[i].y += ups[i].y * lift[i];
+      ground[i].z += ups[i].z * lift[i];
+    }
+  }
+
+  /** The most a piece of radius `ri` can be raised (up to `want`) before it would touch rock on the far side of a crater. */
+  private room(i: number, ri: number, want: number): number {
+    const g = this.ground[i];
+    const u = this.ups[i];
+    const fits = (l: number) => rockDistance(ASHFALL_HOLES, { x: g.x + u.x * (ri + l), y: g.y + u.y * (ri + l), z: g.z + u.z * (ri + l) }).d >= ri * 1.02;
+    if (fits(want)) return want;
+    let lo = 0;
+    let hi = want;
+    for (let k = 0; k < 6; k++) {
+      const mid = (lo + hi) / 2;
+      if (fits(mid)) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  /**
+   * Where a long worm's body crosses over itself (common at a crater it uses again and again), the
+   * newer part climbs over the older one instead of passing through it. Fills `lift` with how far
+   * each piece is raised off the ground, working from the tail (oldest) to the head.
+   */
+  private stack(count: number, r: number) {
+    const { ground, ups, lift } = this;
+    const cell = r * 2.2;
+    const key = (x: number, y: number, z: number) => ((x + 512) * 1024 + (y + 512)) * 1024 + (z + 512);
+    const cells = new Map<number, number[]>();
+    const raw = this.rawLift;
+    for (let i = count - 1; i >= 0; i--) {
+      const ri = r * segmentTaper(i, count);
+      const g = ground[i];
+      const up = ups[i];
+      const cx = g.x + up.x * ri;
+      const cy = g.y + up.y * ri;
+      const cz = g.z + up.z * ri;
+      const kx = Math.floor(cx / cell);
+      const ky = Math.floor(cy / cell);
+      const kz = Math.floor(cz / cell);
+      let best = 0;
+      for (let a = -1; a <= 1; a++)
+        for (let b = -1; b <= 1; b++)
+          for (let c = -1; c <= 1; c++)
+            for (const j of cells.get(key(kx + a, ky + b, kz + c)) ?? []) {
+              if (j - i < NEIGHBOURS) continue;
+              const uj = ups[j];
+              if (up.x * uj.x + up.y * uj.y + up.z * uj.z < 0.4) continue; // across the gap, not underneath
+              const rj = r * segmentTaper(j, count);
+              const q = ground[j];
+              const d = Math.hypot(cx - q.x - uj.x * rj, cy - q.y - uj.y * rj, cz - q.z - uj.z * rj);
+              const touch = (ri + rj) * 0.92;
+              if (d < touch) best = Math.max(best, raw[j] + Math.sqrt(touch * touch - d * d));
+            }
+      raw[i] = Math.min(best, r * MAX_STACK);
+      const k = key(kx, ky, kz);
+      const list = cells.get(k);
+      if (list) list.push(i);
+      else cells.set(k, [i]);
+    }
+    // Ease on and off the body underneath.
+    for (let i = 0; i < count; i++) {
+      let sum = 0;
+      let ws = 0;
+      for (let k = -4; k <= 4; k++) {
+        const j = Math.max(0, Math.min(count - 1, i + k));
+        const w = 5 - Math.abs(k);
+        sum += raw[j] * w;
+        ws += w;
+      }
+      lift[i] = Math.max(raw[i] * 0.9, sum / ws);
+    }
+  }
+}

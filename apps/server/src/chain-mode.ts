@@ -78,7 +78,12 @@ export class ChainMode implements StakedRounds {
             this.tell(c, { t: "note", text: "Moving your stake to the rollup…" });
             const stake = await this.rounds.join(address, nonce, proof, CONFIG.stakeOptions, () => arena.clients.has(c.id));
             c.wallet = address;
-            if (arena.clients.has(c.id)) arena.enter(c, stake);
+            this.tell(c, { t: "note", text: "Drawing a random spot…" });
+            const seed = await this.rounds.scatterSeed();
+            if (arena.clients.has(c.id)) {
+              arena.enter(c, stake, seed);
+              if (seed) this.tell(c, { t: "vrf", seed });
+            }
             else await this.rounds.abandon(address);
           } finally {
             joining = false;

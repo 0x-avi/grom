@@ -14,8 +14,8 @@ import { add, cross, dot, len, normalize, scale, sub, type Vec3 } from "./vec3";
 
 /** Rounding radius of the crater lips. */
 export const LIP = 40;
-/** No opening is narrower than this (radius), so the fattest worm fits. */
-const MIN_HOLE = 62;
+/** No opening is narrower than this (radius): the fattest worm fits even on top of its own body, and so does the camera. */
+export const MIN_HOLE = 90;
 /** The lip eats this much into the solid ground around the original rim; the rest narrows the hole. */
 const LIP_OUTSIDE = 22;
 const HALF = (OUTER_RADIUS - INNER_RADIUS) / 2;

@@ -1,8 +1,8 @@
-# Hollow
+# GROM
 
 **Play it:** https://hollow-woad-nine.vercel.app (client on Vercel, game server on Railway, program on Solana devnet).
 
-**Stake. Grow. Cash out alive.** A real-money worm arena on a hollow planet, built for MagicBlock's Solana Blitz.
+**Stake. Grow. Cash out alive.** A real-money worm arena on a hollow planet, built for MagicBlock's Solana Blitz. (The program and packages still carry the working name, Hollow.)
 
 You stake to enter. **Half your stake becomes your worm. The other half is scattered as pellets across the whole planet**, so a small stake can still eat its way up. Pellets are money. Hit another worm's body with your head and your money spills where you died. To leave with your money, press **E** and survive **30 seconds** while every player sees you on their radar, glowing gold under a beam of light. Draining the pot is a public, skill-based event.
 
@@ -13,6 +13,7 @@ You stake to enter. **Half your stake becomes your worm. The other half is scatt
 pnpm install
 pnpm dev          # game server on :8080 (30 Hz, 10 house bots) + client on :5173
 pnpm test         # 43 tests: physics, craters, collisions, protocol, money ledger (+ cargo test in programs/hollow)
+                  # apps/client/test/craters.ts drives worms through every crater and checks each frame against the drawn rock
 ```
 
 Open http://localhost:5173 and pick a mode:
@@ -71,7 +72,7 @@ programs/hollow  Anchor 1.2 + MagicBlock ephemeral-rollups-sdk 0.20 + VRF.
 | ER → L1 | `complete_exit` | At least 30 s later and still alive → `commit_and_undelegate` the Player |
 | ER → L1 | `void_round` | The server restarted mid-round: what you still held is unlocked without a countdown |
 | L1 | `withdraw`, `withdraw_fees` | Vault → the player's own token account (anyone can send it); treasury → admin |
-| ER | `request_scatter` / `callback_scatter` | MagicBlock VRF seed for the map-wide scatter, so placement is verifiable |
+| ER | `request_scatter` / `callback_scatter` | MagicBlock VRF seed, drawn on the rollup for every staked round. It decides where your worm spawns and where the scattered half of your stake lands, so the server can't steer it. If the oracle doesn't answer in 4 s the server uses its own randomness and logs it |
 
 In devnet mode the server writes every player's balance to the rollup about every 2 seconds, losses before gains so the pellet pool always covers them. A session key made for the round proves to the server that the browser asking for a seat is the one that staked.
 
@@ -87,7 +88,7 @@ In devnet mode the server writes every player's balance to the rollup about ever
 
 `pnpm --filter @worm/server devnet` sets the program up; `devnet:server` gives the game server its own key and delegates the arena.
 
-`pnpm --filter @worm/server devnet:round` plays real rounds on devnet: two wallets stake $2 and $1, balances move on the rollup, one dies and stakes again, the other cashes out $1.70 and gets exactly that, and a restarted server refunds a round it lost. The browser flow (faucet, stake, cash out) has also been run end to end. Not used by the game yet: `post_tick_hash` and the VRF scatter.
+`pnpm --filter @worm/server devnet:round` plays real rounds on devnet: two wallets stake $2 and $1, balances move on the rollup, one dies and stakes again, the other cashes out $1.70 and gets exactly that, and a restarted server refunds a round it lost. The browser flow (faucet, stake, cash out) has also been run end to end. Not used by the game yet: `post_tick_hash`.
 
 ## Netcode
 

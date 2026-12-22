@@ -3,163 +3,111 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hollow — stake, grow, cash out</title>
-    <style>
-      :root { --gold: #ffc83c; --ink: #e6edf3; --panel: rgba(6,10,18,.62); --cyan: #5ee7ff; }
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #05070b; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); }
-      #app { position: fixed; inset: 0; }
-      .hud { position: fixed; pointer-events: none; }
-      .panel { background: var(--panel); border: 1px solid rgba(120,170,255,.14); border-radius: 10px; backdrop-filter: blur(4px); }
-      #stats { top: 12px; left: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.6; min-width: 220px; }
-      #stats .big { font-size: 22px; color: #7ee787; font-weight: 700; }
-      .dim { opacity: .6; }
-      #board { top: 12px; right: 12px; padding: 10px 12px; font-size: 12px; line-height: 1.55; min-width: 210px; }
-      #board h3, #stats h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; opacity: .6; font-weight: 600; }
-      #board .row { display: flex; justify-content: space-between; gap: 12px; }
-      #board .me { color: #7ee787; }
-      #board .ex { color: var(--gold); }
-      #radar { right: 12px; bottom: 12px; width: 190px; height: 190px; border-radius: 50%; }
-      #help { left: 12px; bottom: 12px; font-size: 12px; opacity: .75; padding: 6px 10px; }
-      #help b { color: var(--gold); }
-      #status { top: 50%; left: 50%; transform: translate(-50%,-50%); background: rgba(120,20,30,.8); padding: 8px 14px; border-radius: 8px; font-size: 14px; display: none; z-index: 5; }
-      #exitbar { left: 50%; top: 172px; transform: translateX(-50%); width: 360px; padding: 10px 14px; text-align: center; display: none; border-color: rgba(255,200,60,.5); }
-      #exitbar .t { color: var(--gold); font-size: 15px; font-weight: 700; }
-      .bar { height: 8px; background: rgba(255,255,255,.12); border-radius: 4px; overflow: hidden; margin-top: 6px; }
-      .bar > div { height: 100%; background: var(--gold); width: 0%; transition: width .1s linear; }
-      #feed { left: 50%; top: 12px; transform: translateX(-50%); font-size: 12px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 4px; z-index: 3; white-space: nowrap; }
-      #feed > div { background: var(--panel); border-radius: 6px; padding: 3px 10px; animation: feed 6s forwards; }
-      #feed .mykill { background: rgba(255,200,60,.2); color: var(--gold); } #feed .mydeath { background: rgba(200,40,40,.35); }
-      @keyframes feed { 0% { opacity: 0; } 4%, 80% { opacity: 1; } 100% { opacity: 0; } }
-      #banner { left: 50%; top: 27%; transform: translateX(-50%); text-align: center; opacity: 0; text-shadow: 0 2px 12px #000; font-size: 14px; }
-      #banner .t { font-size: 26px; font-weight: 700; color: var(--gold); }
-      #banner.on { animation: banner 2.4s ease-out; }
-      @keyframes banner { 0% { opacity: 0; transform: translateX(-50%) scale(.9); } 10%, 70% { opacity: 1; transform: translateX(-50%); } 100% { opacity: 0; transform: translateX(-50%); } }
-      #payouts { width: 330px; padding: 20px 22px; align-self: center; font-size: 12px; box-sizing: border-box; }
-      #payouts h2 { margin: 0 0 12px; font-size: 16px; }
-      #payouts table { width: 100%; border-collapse: collapse; }
-      #payouts th { font-weight: 400; opacity: .6; text-align: right; padding: 0 0 6px 8px; } #payouts td { text-align: right; padding: 5px 0 5px 8px; border-top: 1px solid rgba(255,255,255,.07); }
-      #payouts th:nth-child(-n+2), #payouts td:nth-child(-n+2) { text-align: left; } #payouts td:first-child, #payouts th:first-child { padding-left: 0; opacity: .6; }
-      #payouts td:nth-child(3) { color: var(--gold); } #payouts .bot { opacity: .65; } #payouts .me { color: #7ee787; }
-      @media (max-width: 860px) { #payouts { display: none; } }
-      /* No room between the corner panels: go below them. */
-      @media (max-width: 1300px) { #exitbar { top: 196px !important; } #feed { top: 290px !important; } }
-      #victory { inset: 0; display: none; align-items: center; justify-content: center; pointer-events: auto; z-index: 6; overflow: hidden; background: radial-gradient(ellipse at center, rgba(60,42,6,.72), rgba(5,7,11,.92)); }
-      #winCard { position: relative; text-align: center; width: 420px; }
-      #winCard h2 { margin: 0; font-size: 22px; font-weight: 600; }
-      #winAmount { font-size: 76px; font-weight: 700; color: var(--gold); line-height: 1.2; animation: win .5s cubic-bezier(.2,.9,.3,1.2); }
-      @keyframes win { from { transform: scale(.6); opacity: 0; } }
-      #winStats { display: grid; grid-template-columns: repeat(3, 1fr); margin: 14px 0 20px; }
-      #winStats b { display: block; font-size: 20px; } #winStats span { font-size: 12px; opacity: .7; }
-      #winGain.up { color: #7ee787; } #winGain.down { color: #ff7b72; }
-      #winNote { font-size: 12px; min-height: 18px; margin-bottom: 14px; color: var(--cyan); } #winNote.error { color: #ff7b72; } #winNote.paid { color: #7ee787; } #winNote a { color: inherit; }
-      #again { width: 100%; font-size: 16px; font-weight: 700; padding: 13px 0; background: rgba(255,200,60,.2); border-color: rgba(255,200,60,.7); }
-      #toLobby { border: 0; background: none; font-size: 12px; opacity: .75; margin-top: 8px; padding: 6px 12px; }
-      #coins i { position: absolute; top: -20px; width: 10px; height: 10px; border-radius: 50%; background: var(--gold); opacity: 0; animation: coin 3s linear; }
-      @keyframes coin { 0% { opacity: 1; transform: none; } 90% { opacity: .9; } 100% { opacity: 0; transform: translateY(105vh) rotateY(900deg); } }
-      #mute { pointer-events: auto; font-size: 12px; padding: 6px 10px; left: 12px; bottom: 48px; z-index: 5; }
-      @media (prefers-reduced-motion: reduce) { #coins { display: none; } #winAmount, #banner.on { animation-timing-function: step-end; } }
-      #lobby { inset: 0; display: flex; gap: 14px; align-items: center; justify-content: center; pointer-events: auto; background: radial-gradient(ellipse at center, rgba(5,7,11,.25), rgba(5,7,11,.75)); }
-      #card { padding: 26px 30px; width: 400px; text-align: center; }
-      #card h1 { margin: 0; font-size: 40px; letter-spacing: .04em; }
-      #card h1 span { color: var(--cyan); }
-      #card .tag { opacity: .7; font-size: 13px; margin: 4px 0 18px; }
-      #result { font-size: 15px; margin: 0 0 14px; min-height: 20px; }
-      #result.win { color: var(--gold); } #result.lose { color: #ff7b72; }
-      #wallet { font-size: 14px; margin-bottom: 12px; }
-      #wallet b { color: #7ee787; font-size: 18px; }
-      #modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin-bottom: 10px; }
-      #modes button { padding: 7px 0; font-size: 13px; border-radius: 0; margin-left: -1px; }
-      #modes button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; } #modes button:last-child { border-radius: 0 8px 8px 0; }
-      #about { font-size: 12px; opacity: .75; line-height: 1.5; margin-bottom: 14px; }
-      #connect { display: none; gap: 8px; margin-bottom: 6px; font-size: 12px; }
-      #connect button { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; }
-      #connect img { width: 18px; height: 18px; border-radius: 4px; }
-      #disconnect { display: none; border: 0; background: none; padding: 0; font-size: 11px; opacity: .6; text-decoration: underline; }
-      #note { font-size: 12px; line-height: 1.5; margin-top: 10px; color: var(--cyan); }
-      #note:empty { display: none; } #note.error { color: #ff7b72; } #note.paid { color: #7ee787; } #note a { color: inherit; }
-      #stakes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
-      button { font: inherit; color: var(--ink); background: rgba(94,231,255,.08); border: 1px solid rgba(94,231,255,.35); border-radius: 8px; padding: 10px 0; cursor: pointer; }
-      button:hover:not(:disabled) { background: rgba(94,231,255,.2); }
-      button:disabled { opacity: .35; cursor: not-allowed; }
-      button.sel { background: rgba(94,231,255,.28); border-color: var(--cyan); }
-      #play { width: 100%; font-size: 16px; font-weight: 700; padding: 12px 0; background: rgba(126,231,135,.16); border-color: rgba(126,231,135,.6); }
-      #split { font-size: 12px; opacity: .75; margin: 0 0 14px; line-height: 1.5; }
-      #rules { text-align: left; font-size: 12px; opacity: .7; line-height: 1.6; margin: 16px 0 0; padding-left: 18px; }
-      #faucet { margin-top: 8px; width: 100%; font-size: 12px; padding: 6px 0; display: none; }
-      #ledger { font-size: 11px; opacity: .55; margin-top: 12px; }
-    </style>
+    <title>GROM</title>
+    <link rel="preload" href="/ui/geo.woff" as="font" type="font/woff" crossorigin />
+    <link rel="stylesheet" href="/src/ui.css" />
   </head>
   <body>
     <div id="app"></div>
 
-    <div id="stats" class="hud panel">
+    <!-- in the round -->
+    <div id="stats" class="hud box">
       <h3>Your worm</h3>
-      <div class="big" id="bal">$0.00</div>
-      <div>length <span id="len">0</span> · on the <span id="side">outer surface</span></div>
-      <div class="dim" style="margin-top:4px">wallet <span id="walletSmall">$0.00</span> · ping <span id="ping">0</span> ms</div>
-      <div class="dim"><span id="arena"></span>players <span id="players">0</span> · bots <span id="bots">0</span> · fps <span id="fps">0</span> · <span id="net">0</span> kB/s</div>
+      <b class="big" id="bal">$0.00</b>
+      <div>Length <span id="len">0</span> · <span id="side">outer surface</span></div>
+      <div class="dim">Wallet <span id="walletSmall">$0.00</span> · ping <span id="ping">0</span> ms</div>
+      <div class="dim"><span id="arena"></span>players <span id="players">0</span> · bots <span id="bots">0</span> · <span id="fps">0</span> fps<span id="net" hidden></span></div>
     </div>
-
-    <div id="board" class="hud panel"><h3>Richest worms</h3><div id="rows"></div></div>
+    <div id="board" class="hud box"><h3>Richest worms</h3><div id="rows"></div></div>
     <canvas id="radar" class="hud"></canvas>
-    <div id="exitbar" class="hud panel"><div class="t" id="exitText">Cashing out…</div><div class="bar"><div id="exitFill"></div></div><div class="dim" style="font-size:11px;margin-top:6px">Everyone can see you on their radar. Survive! (E to cancel)</div></div>
+    <div id="exitbar" class="hud box"><div class="t" id="exitText">Cashing out…</div><div class="bar"><div id="exitFill"></div></div><div class="dim">You are marked on everyone's radar. Survive. <kbd>E</kbd> cancels.</div></div>
     <div id="feed" class="hud" aria-live="polite"></div>
     <div id="banner" class="hud"></div>
-    <button id="mute" class="hud"></button>
     <div id="status" class="hud"></div>
-    <div id="help" class="hud panel">WASD / arrows steer · Space boost (burns money) · <b>E cash out</b> (survive 30 s) · rings are holes to the inner world</div>
+    <div id="help" class="hud"><kbd>WASD</kbd> steer <kbd>Space</kbd> boost <kbd>E</kbd> cash out <button id="mute"></button></div>
 
+    <!-- lobby -->
     <div id="lobby" class="hud">
-      <div id="card" class="panel">
-        <h1>H<span>o</span>llow</h1>
-        <div class="tag">Stake. Grow. Cash out alive.</div>
-        <div id="result"></div>
-        <div id="modes" role="group" aria-label="Game mode">
-          <button data-mode="demo">Demo</button>
-          <button data-mode="devnet">Devnet</button>
-          <button data-mode="mainnet">Mainnet</button>
+      <header>
+        <div class="stat caps">
+          <svg viewBox="0 0 24 24"><path d="M20 8V6H4a2 2 0 0 1 0-4h14v4M2 4v15l2 2h16v-5M22 10h-6a3 3 0 0 0 0 6h6Z" /><circle cx="16" cy="13" r=".7" /></svg>
+          <span id="walletName">Demo wallet</span> <b id="credits">$0.00</b> <button id="disconnect">Disconnect</button>
         </div>
-        <div id="about"></div>
-        <div id="connect"></div>
-        <div id="money">
-        <div id="wallet"><span id="walletName">demo credits</span> <b id="credits">$0.00</b> <button id="disconnect">disconnect</button></div>
-        <div id="stakes"></div>
-        <div id="split"></div>
-        <button id="play">Play</button>
-        <button id="faucet">Refill demo credits</button>
+        <button id="pot" class="stat caps" aria-describedby="tip">
+          <svg viewBox="0 0 28 28"><path d="m2 10 6-6h12l6 6-12 15ZM2 10h24M9 10l5-6 5 6-5 15Z" /></svg>
+          Map pot <b id="pool">$0.00</b><span class="i">i</span><span role="tooltip" id="tip">The total money currently on the map.</span>
+        </button>
+      </header>
+      <main>
+        <section class="menu">
+          <img alt="GROM" class="logo" src="/ui/grom.svg" width="2048" height="456" />
+          <div class="slogan caps">Stake <i></i> Grow <i></i> Survive</div>
+          <div id="result" role="status"></div>
+          <div id="modes" role="group" aria-label="Game mode">
+            <button data-mode="demo">Demo</button>
+            <button data-mode="devnet">Devnet</button>
+            <button data-mode="mainnet">Mainnet</button>
+          </div>
+          <div id="about"></div>
+          <div id="connect"></div>
+          <div id="money">
+            <div class="heading caps">Choose your stake</div>
+            <div id="stakes" role="group" aria-label="Choose your stake"></div>
+            <p class="start" id="split" aria-live="polite"></p>
+            <button id="play" class="panel primary">
+              <i></i><svg class="ship" viewBox="0 0 32 32"><path d="M16 3 3 28l13-7 13 7ZM16 10v11M9 28l7-4 7 4" /></svg><span id="playLabel">Play</span
+              ><svg viewBox="0 0 26 26"><path d="m6 5 8 8-8 8m8-16 8 8-8 8" /></svg>
+            </button>
+            <button id="faucet" class="panel">Refill demo credits</button>
+          </div>
+          <div id="note" role="status"></div>
+        </section>
+        <section id="payouts" class="box">
+          <h3>Biggest cash-outs</h3>
+          <table id="payoutTable" style="display: none">
+            <thead><tr><th>#</th><th>Player</th><th>Best</th><th>Total</th><th>Kills</th></tr></thead>
+            <tbody id="payoutRows"></tbody>
+          </table>
+          <div id="payoutEmpty" class="dim">Nobody has cashed out yet. Be the first.</div>
+        </section>
+      </main>
+      <section class="rules">
+        <div class="caps rulehead">How to play<span></span><button id="muteLobby"></button></div>
+        <div class="rulesgrid">
+          <article>
+            <h3><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="13.3" /><circle cx="16" cy="16" r="10.3" stroke-width="1" /><path stroke-width="1.9" d="M19.4 12.2c-1.8-2.1-7.1-1.6-7.1 1.2 0 3.6 7.5 1.4 7.5 5.2 0 2.9-5.2 3.5-7.5 1.1M16 9.2v13.6" /></svg>Cash out</h3>
+            <p><strong>Press <kbd>E</kbd></strong> and <strong>survive for 30 seconds to cash out.</strong> <span class="mark">You will get marked while cashing out.</span></p>
+          </article>
+          <article>
+            <h3><svg viewBox="0 0 32 32"><path d="M20 8a11 11 0 1 0 1 16l-8-8Z" /><circle cx="20" cy="16" r="1.6" /><circle cx="28" cy="16" r="2.3" /><circle cx="11" cy="10" r="1" /></svg>Grow</h3>
+            <p>Keep eating to grow and get a <b>bigger cash-out</b>.</p>
+          </article>
+          <article>
+            <h3><svg viewBox="0 0 32 32"><path d="M18 2 5 19h10l-2 11 14-18H17Z" /></svg>Boost</h3>
+            <p>Hold <kbd>Space</kbd> to boost. It drains your <b>money</b> while you speed up.</p>
+          </article>
+          <article>
+            <h3><svg viewBox="0 0 32 32"><path d="M16 3 30 28H2ZM16 11v8m0 4v.5" /></svg>Survive</h3>
+            <p>If your head hits another worm, <span class="warn">you die.</span></p>
+          </article>
         </div>
-        <div id="note" role="status"></div>
-        <ol id="rules">
-          <li>Half your stake becomes your worm; the other half is scattered over the whole planet as pellets.</li>
-          <li>Pellets are money. Eat to grow. Boost burns your money into pellets behind you.</li>
-          <li>Touch another worm's body with your head and you die: your money spills where you fell.</li>
-          <li>Press E to cash out: survive 30 s while everyone sees you on the radar.</li>
-        </ol>
-        <div id="ledger"></div>
-      </div>
-      <div id="payouts" class="panel">
-        <h2>Biggest cash-outs</h2>
-        <table id="payoutTable" style="display:none">
-          <thead><tr><th>#</th><th>Player</th><th>Best</th><th>Total</th><th>Kills</th></tr></thead>
-          <tbody id="payoutRows"></tbody>
-        </table>
-        <div id="payoutEmpty" class="dim">Nobody has cashed out yet. Be the first.</div>
-      </div>
+      </section>
     </div>
 
-    <div id="victory" class="hud" role="dialog" aria-label="Cashed out">
+    <!-- after a cash-out -->
+    <div id="victory" class="hud" role="dialog" aria-label="Cash-out complete">
       <div id="coins" aria-hidden="true"></div>
       <div id="winCard">
-        <h2>You made it out</h2>
-        <div id="winAmount">$0.00</div>
+        <h2>Cash-out complete</h2>
+        <b id="winAmount">$0.00</b>
         <div id="winStats">
-          <div><b id="winGain"></b><span>vs. stake</span></div>
-          <div><b id="winTime"></b><span>survived</span></div>
-          <div><b id="winKills"></b><span>kills</span></div>
+          <div><b id="winGain"></b><span class="caps">vs. stake</span></div>
+          <div><b id="winTime"></b><span class="caps">survived</span></div>
+          <div><b id="winKills"></b><span class="caps">kills</span></div>
         </div>
         <div id="winNote" role="status"></div>
-        <button id="again">Play again</button>
-        <button id="toLobby">Change stake</button>
+        <button id="again" class="panel primary"><i></i>Play again</button>
+        <button id="toLobby">Lobby</button>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

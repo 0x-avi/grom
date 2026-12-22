@@ -64,6 +64,8 @@ export type ChainNotice =
   | { t: "error"; text: string }
   /** Money sent to your wallet on Solana. */
   | { t: "paid"; cents: number; signature: string; refund: boolean }
+  /** The MagicBlock VRF seed (hex) that placed your worm and scattered your pellets. */
+  | { t: "vrf"; seed: string }
   /** Your wallet's balance changed or your last round is settled: you can stake again. */
   | { t: "ready" };
 

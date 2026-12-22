@@ -5,6 +5,7 @@ import {
   UNITS_PER_CENT,
   decodePlayer,
   joinProof,
+  arenaSeed,
   uniqueIx,
   type Cluster,
   type PlayerAccount,
@@ -121,6 +122,35 @@ export class ChainRounds {
     const a = await conn.getAccountInfo(this.program.player(wallet));
     if (!a || a.data.length < 97) return null;
     return { player: decodePlayer(a.data), delegated: a.owner.equals(DELEGATION_PROGRAM) };
+  }
+
+  // ---------- randomness ----------
+
+  private lastSeed: Promise<unknown> = Promise.resolve();
+
+  /**
+   * A fresh seed from MagicBlock's VRF, which decides where a player spawns and where the scattered
+   * half of their stake lands, so nobody (us included) can steer it. Null if the oracle doesn't answer in time.
+   */
+  scatterSeed(): Promise<string | null> {
+    // One at a time: each answer overwrites the last in the arena account.
+    const job = async () => {
+      const read = async () => arenaSeed((await this.er.getAccountInfo(this.program.arena))!.data);
+      const before = await read();
+      await this.send(this.er, [this.program.requestScatter(this.server.publicKey, Math.floor(Math.random() * 256))], 2);
+      for (let i = 0; i < 40; i++) {
+        const seed = await read();
+        if (seed !== before) return seed;
+        await sleep(100);
+      }
+      throw new Error("no answer from the oracle");
+    };
+    const run = this.lastSeed.then(job).catch((e) => {
+      console.error("VRF seed failed, using the server's own randomness:", String(e));
+      return null;
+    });
+    this.lastSeed = run;
+    return run;
   }
 
   // ---------- joining ----------

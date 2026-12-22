@@ -1,14 +1,17 @@
 const MUTE_KEY = "hollow-muted";
 /** Everything goes through this, so the game stays in the background. */
-const VOLUME = 0.22;
+const VOLUME = 0.24;
+const MUSIC_VOLUME = 0.32;
 
-/** Placeholder sounds, made in code with Web Audio (no files). Swap the bodies out for real samples later. */
+/** Dark placeholder sounds made in code with Web Audio, all ringing in a big stone space, plus the menu music. */
 export class Sfx {
   muted = localStorage.getItem(MUTE_KEY) === "1";
   private ctx: AudioContext | null = null;
   private out!: GainNode;
   private noise!: AudioBuffer;
-  private wind: GainNode | null = null;
+  private rumble: GainNode | null = null;
+  private track: HTMLAudioElement | null = null;
+  private starting = false;
   private lastEat = 0;
   private streak = 0;
 
@@ -33,6 +36,22 @@ export class Sfx {
     this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    // The cavern: a long echo that loses its highs as it fades.
+    const echo = ctx.createBuffer(2, ctx.sampleRate * 2.4, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const e = echo.getChannelData(ch);
+      let low = 0;
+      for (let i = 0; i < e.length; i++) {
+        const k = i / e.length;
+        low += (Math.random() * 2 - 1 - low) * (0.3 * (1 - k) ** 2 + 0.02);
+        e[i] = low * (1 - k) ** 2.6;
+      }
+    }
+    const cavern = ctx.createConvolver();
+    cavern.buffer = echo;
+    const wet = ctx.createGain();
+    wet.gain.value = 0.55;
+    this.out.connect(cavern).connect(wet).connect(limit);
   }
 
   toggleMute() {
@@ -77,52 +96,93 @@ export class Sfx {
     s.stop(ctx.currentTime + length);
   }
 
-  /** A soft blip that climbs while you keep eating. */
+  /** A low, wet gulp; deeper and heavier than it is loud. Sinks a little further as you keep eating. */
   eat() {
     if (!this.ready) return;
     const now = performance.now();
-    if (now - this.lastEat < 70) return;
-    this.streak = now - this.lastEat < 600 ? Math.min(this.streak + 1, 12) : 0;
+    if (now - this.lastEat < 90) return;
+    this.streak = now - this.lastEat < 700 ? Math.min(this.streak + 1, 7) : 0;
     this.lastEat = now;
-    const f = 420 * 2 ** (this.streak / 12);
-    this.tone("sine", f, f * 1.5, 0, 0.09, 0.35);
+    const f = 196 * 2 ** (-this.streak / 12);
+    this.tone("triangle", f, f * 0.45, 0, 0.17, 0.55);
+    this.tone("sine", f * 0.5, f * 0.25, 0.01, 0.2, 0.5);
+    this.burst(520, 0.09, 0.22);
   }
 
-  /** Rushing air for as long as you boost. Call every frame. */
+  /** A deep rumble for as long as you boost. Call every frame. */
   boost(on: boolean) {
     if (!this.ctx) return;
-    if (on && !this.wind && this.ready) {
-      const s = this.ctx.createBufferSource();
-      const f = this.ctx.createBiquadFilter();
-      this.wind = this.ctx.createGain();
+    const ctx = this.ctx;
+    if (on && !this.rumble && this.ready) {
+      this.rumble = ctx.createGain();
+      this.rumble.gain.value = 0;
+      this.rumble.connect(this.out);
+      const low = ctx.createBiquadFilter();
+      low.type = "lowpass";
+      low.frequency.value = 230;
+      low.connect(this.rumble);
+      const s = ctx.createBufferSource();
       s.buffer = this.noise;
       s.loop = true;
-      f.type = "bandpass";
-      f.frequency.value = 520;
-      f.Q.value = 0.8;
-      this.wind.gain.value = 0;
-      s.connect(f).connect(this.wind).connect(this.out);
+      s.playbackRate.value = 0.5;
+      const g = ctx.createGain();
+      g.gain.value = 1.1;
+      s.connect(g).connect(low);
       s.start();
+      // Two almost-equal low notes: they beat against each other like an engine in the ground.
+      for (const f of [55, 58.3]) {
+        const o = ctx.createOscillator();
+        o.type = "sawtooth";
+        o.frequency.value = f;
+        const v = ctx.createGain();
+        v.gain.value = 0.34;
+        o.connect(v).connect(low);
+        o.start();
+      }
     }
-    this.wind?.gain.setTargetAtTime(on ? 0.3 : 0, this.ctx.currentTime, on ? 0.06 : 0.12);
+    this.rumble?.gain.setTargetAtTime(on ? 0.6 : 0, ctx.currentTime, on ? 0.1 : 0.2);
   }
 
-  /** You killed someone. */
+  /** You killed someone: a heavy boom with a sour, tolling metal ring. */
   kill() {
     if (!this.ready) return;
-    this.burst(1400, 0.22, 0.45);
-    this.tone("triangle", 330, 660, 0.03, 0.14, 0.4);
-    this.tone("triangle", 495, 990, 0.12, 0.2, 0.35);
+    this.tone("sine", 120, 36, 0, 0.9, 0.9);
+    this.burst(700, 0.5, 0.5);
+    for (const [f, g] of [[146.8, 0.24], [155.6, 0.2], [220.5, 0.12], [311, 0.07]]) this.tone("triangle", f, f * 0.985, 0.05, 1.5, g);
   }
 
+  /** You died: everything slides down into the dark. */
   death() {
     if (!this.ready) return;
-    this.burst(900, 0.45, 0.5);
-    this.tone("sawtooth", 240, 55, 0, 0.55, 0.25);
+    this.burst(480, 1.1, 0.5);
+    this.tone("sawtooth", 130, 31, 0, 1.6, 0.22);
+    this.tone("sawtooth", 138, 29, 0, 1.6, 0.18);
+    this.tone("sine", 82, 30, 0.1, 1.7, 0.7);
   }
 
+  /** Cashed out: a slow, grave minor chord, like a bell under a church. */
   victory() {
     if (!this.ready) return;
-    [523, 659, 784, 1047].forEach((f, i) => this.tone("triangle", f, f, i * 0.11, 0.35, 0.35));
+    this.tone("sine", 73.4, 73.4, 0, 2.8, 0.6);
+    [146.8, 174.6, 220, 293.7].forEach((f, i) => this.tone("triangle", f, f, i * 0.2, 2.6 - i * 0.2, 0.3 - i * 0.04));
+  }
+
+  /** Menu music: fades in behind the lobby and out when a round starts. Call every frame. */
+  music(inMenu: boolean, dt: number) {
+    if (!this.ctx) return; // nothing may play before the first click or key press
+    const want = inMenu && !this.muted ? MUSIC_VOLUME : 0;
+    if (want && !this.track) {
+      this.track = new Audio("/ui/menu.m4a");
+      this.track.loop = true;
+      this.track.volume = 0;
+    }
+    const t = this.track;
+    if (!t) return;
+    if (want && t.paused && !this.starting) {
+      this.starting = true;
+      t.play().catch(() => {}).finally(() => (this.starting = false));
+    }
+    t.volume = Math.max(0, Math.min(1, t.volume + (want - t.volume) * (1 - Math.exp(-dt * (want ? 1.2 : 3)))));
+    if (!want && t.volume < 0.004 && !t.paused) t.pause();
   }
 }

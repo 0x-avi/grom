@@ -5,7 +5,7 @@
 import { Buffer } from "buffer";
 import { sha256 } from "@noble/hashes/sha256";
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { ComputeBudgetProgram, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, SystemProgram, TransactionInstruction, SYSVAR_SLOT_HASHES_PUBKEY } from "@solana/web3.js";
 
 export type ClusterName = "devnet" | "mainnet";
 
@@ -51,6 +51,9 @@ export const CLUSTERS: Record<ClusterName, Cluster> = {
 export const UNITS_PER_CENT = 10_000;
 
 export const DELEGATION_PROGRAM = new PublicKey("DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh");
+const VRF_PROGRAM = new PublicKey("Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz");
+/** The oracle queue for requests made on a rollup. */
+const VRF_QUEUE = new PublicKey("5hBR571xnXppuCPveTrctfTU7tJLSN94nq7kv7FRK5Tc");
 const MAGIC_PROGRAM = new PublicKey("Magic11111111111111111111111111111111111111");
 const MAGIC_CONTEXT = new PublicKey("MagicContext1111111111111111111111111111111");
 
@@ -65,6 +68,9 @@ export interface PlayerAccount {
   staked: number;
   status: number;
 }
+
+/** The latest VRF seed in the arena account (hex). Layout: 8 discriminator, pool u64, players u32, then 32 bytes. */
+export const arenaSeed = (data: Uint8Array) => Array.from(data.slice(20, 52), (b) => b.toString(16).padStart(2, "0")).join("");
 
 export function decodePlayer(data: Uint8Array): PlayerAccount {
   const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -218,6 +224,23 @@ export class HollowProgram {
 
   voidRound(server: PublicKey, wallet: PublicKey) {
     return this.endRound("void_round", server, wallet);
+  }
+
+  /** Asks MagicBlock's VRF oracle for fresh randomness. It answers by writing a new seed into the arena account. */
+  requestScatter(server: PublicKey, clientSeed: number) {
+    return this.ix(
+      "request_scatter",
+      [
+        [server, true, true],
+        [this.arena, false, false],
+        [VRF_QUEUE, false, true],
+        [this.pda("identity"), false, false],
+        [VRF_PROGRAM, false, false],
+        [SYSVAR_SLOT_HASHES_PUBKEY, false, false],
+        [SystemProgram.programId, false, false],
+      ],
+      new Uint8Array([clientSeed & 255]),
+    );
   }
 
   // ---- Solana: payout (anyone can send it; the money only goes to the player) ----

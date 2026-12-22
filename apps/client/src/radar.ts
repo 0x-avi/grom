@@ -1,4 +1,4 @@
-import { CONFIG, MID_RADIUS, OUTER_RADIUS, type Hole, type NetWorm, type Vec3 } from "@worm/sim";
+import { CONFIG, MID_RADIUS, MIN_HOLE, OUTER_RADIUS, type Hole, type NetWorm, type Vec3 } from "@worm/sim";
 import * as THREE from "three";
 
 /** Surface distance shown from the centre to the edge of the radar. */
@@ -70,13 +70,13 @@ export class Radar {
     // ---- background ----
     ctx.clearRect(0, 0, size, size);
     const g = ctx.createRadialGradient(c, c, 0, c, c, R + 8);
-    g.addColorStop(0, "rgba(78,96,122,.97)");
-    g.addColorStop(1, "rgba(44,56,74,.97)");
+    g.addColorStop(0, "rgba(19,58,82,.95)");
+    g.addColorStop(1, "rgba(6,19,32,.96)");
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(c, c, R + 7, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "rgba(200,220,255,.35)";
+    ctx.strokeStyle = "rgba(125,250,255,.6)";
     ctx.lineWidth = 1;
     ctx.stroke();
     // Range rings (half range) and crosshair.
@@ -96,7 +96,7 @@ export class Radar {
       ctx.strokeStyle = "rgba(94,231,255,.85)";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(s.sx, s.sy, Math.max(3, ((h.angle * OUTER_RADIUS) / RANGE) * R), 0, Math.PI * 2);
+      ctx.arc(s.sx, s.sy, Math.max(3, (Math.max(MIN_HOLE, h.angle * OUTER_RADIUS) / RANGE) * R), 0, Math.PI * 2);
       ctx.stroke();
     }
 

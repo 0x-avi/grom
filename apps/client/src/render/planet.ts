@@ -3,8 +3,9 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { ASHFALL_HOLES, ASHFALL_SCALE, INNER_RADIUS, LIP, OUTER_RADIUS, holeCoords, holePoint, holeShape, normalize, rimAt, toSurface, wallAt, type Hole } from "@worm/sim";
 import { bakeGround } from "./ground";
 
-/** How far around a crater the model's rock is reshaped to meet the game surface. */
+/** How far around a crater the model's rock is reshaped to meet the game surface (more where the opening is widened a lot). */
 const BLEND = 77;
+const BLEND_SPARE = 28;
 
 /**
  * The Ashfall planet, with its craters rebuilt from the game's own surface.
@@ -14,28 +15,31 @@ const BLEND = 77;
  * same functions the worms walk on (packages/sim surface.ts). What you see is what you collide with.
  */
 export function loadAshfall(): Promise<THREE.Group> {
-  return new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/ashfall.glb`).then((gltf) => {
-    const planet = new THREE.Group();
-    gltf.scene.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      const mat = mesh.material as THREE.MeshStandardMaterial;
-      mat.side = THREE.DoubleSide;
-      if (mat.name === "Eroded strata") {
-        mat.vertexColors = true;
-        mat.flatShading = true;
-        if (mat.map) mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
-        planet.add(new THREE.Mesh(craterGeometry(), mat));
-        return;
-      }
-      const base = mat.name === "Oxidised crust" ? OUTER_RADIUS : INNER_RADIUS;
-      const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-      fitToCraters(geo, base);
-      planet.add(new THREE.Mesh(geo, mat));
-      bakeGround(geo.attributes.position.array as Float32Array, base);
-    });
-    return planet;
+  return new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/ashfall.glb`).then((gltf) => buildAshfall(gltf.scene));
+}
+
+/** Builds the drawn planet from the model's scene (separate from loading, so the crater test can run it too). */
+export function buildAshfall(model: THREE.Object3D): THREE.Group {
+  const planet = new THREE.Group();
+  model.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    mat.side = THREE.DoubleSide;
+    if (mat.name === "Eroded strata") {
+      mat.vertexColors = true;
+      mat.flatShading = true;
+      if (mat.map) mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
+      planet.add(new THREE.Mesh(craterGeometry(), mat));
+      return;
+    }
+    const base = mat.name === "Oxidised crust" ? OUTER_RADIUS : INNER_RADIUS;
+    const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+    fitToCraters(geo, base);
+    planet.add(new THREE.Mesh(geo, mat));
+    bakeGround(geo.attributes.position.array as Float32Array, base);
   });
+  return planet;
 }
 
 /** Scales the model up to game size and moves the rock around each opening to meet its lip. */
@@ -45,18 +49,27 @@ function fitToCraters(geo: THREE.BufferGeometry, base: number) {
     const q = { x: pos.getX(i), y: pos.getY(i), z: pos.getZ(i) };
     let r = Math.hypot(q.x, q.y, q.z) * ASHFALL_SCALE;
     let n = normalize(q);
+    // The nearest opening shapes this bit of rock.
+    let best: { h: Hole; angle: number; d: number } | null = null;
     for (const h of ASHFALL_HOLES) {
       const { dist, angle } = holeCoords(h, n);
-      if (dist > h.angle * OUTER_RADIUS + BLEND + 5) continue;
-      let d = dist - rimAt(h, angle); // distance outside the model's own rim
-      if (d >= BLEND) continue;
-      if (d < 6) d = 0; // a rim corner
+      if (dist > h.angle * OUTER_RADIUS + 200) continue;
+      const d = dist - rimAt(h, angle); // distance outside the model's own rim
+      if (!best || d < best.d) best = { h, angle, d };
+    }
+    if (best) {
+      const { h, angle } = best;
+      const d = best.d < 6 ? 0 : best.d; // under 6: a rim corner
       const lip = wallAt(h, angle) + LIP;
       const shift = lip - rimAt(h, angle);
-      n = holePoint(h, lip + (d * (BLEND - shift)) / BLEND, angle);
-      const k = d / BLEND;
-      r = base + (r - base) * k * k * (3 - 2 * k); // level with the lip where they meet
-      break;
+      const blend = Math.max(BLEND, shift + BLEND_SPARE);
+      if (d < blend) {
+        n = holePoint(h, lip + (d * (blend - shift)) / blend, angle);
+        const k = d / blend;
+        const e = k * k * (3 - 2 * k);
+        // Level with the lip where they meet; inside the shell a little deeper, as flat triangles bulge into the hollow.
+        r = base + (r - base) * e + (base === INNER_RADIUS ? 5 * (1 - e) : 0);
+      }
     }
     pos.setXYZ(i, n.x * r, n.y * r, n.z * r);
   }
@@ -79,7 +92,7 @@ function craterGeometry(): THREE.BufferGeometry {
     const a = (k / LIP_STEPS) * (Math.PI / 2);
     profile.push([LIP - LIP * Math.sin(a), INNER_RADIUS + LIP - LIP * Math.cos(a)]);
   }
-  profile.push([LIP + 14, INNER_RADIUS + 5]);
+  profile.push([LIP + 14, INNER_RADIUS + 9]);
 
   const pos: number[] = [];
   const uv: number[] = [];

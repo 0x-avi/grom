@@ -48,10 +48,10 @@ conn.onNotice = (m) => {
 };
 
 const sfx = new Sfx();
-const muteButton = document.getElementById("mute")!;
-const showMute = () => (muteButton.textContent = sfx.muted ? "Sound off (M)" : "Sound on (M)");
+const muteButtons = ["mute", "muteLobby"].map((id) => document.getElementById(id)!);
+const showMute = () => muteButtons.forEach((b) => (b.textContent = sfx.muted ? "Sound off (M)" : "Sound on (M)"));
 const toggleMute = () => (sfx.toggleMute(), showMute());
-muteButton.onclick = () => (toggleMute(), muteButton.blur());
+for (const b of muteButtons) b.onclick = () => (toggleMute(), b.blur());
 showMute();
 
 /** This round so far, for the victory screen. */
@@ -176,7 +176,6 @@ const headVec = new THREE.Vector3();
 let wasAlive = false;
 let last = performance.now();
 let time = 0;
-let spectating = 0;
 
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -207,27 +206,16 @@ function frame(now: number) {
     stage.followCamera(headVec, radiusFor(me!.mass), dt, me!.heading);
     sendInput(now);
   } else {
-    // Lobby / dead: drift along behind the richest worm so the planet stays alive behind the menu.
-    const live = worms.filter((w) => w.alive && w.segments.length && !w.far);
-    let target = live.find((w) => w.id === spectating);
-    if (!target && live.length) {
-      target = live.sort((a, b) => b.mass - a.mass)[0];
-      spectating = target.id;
-      const h = target.segments[0];
-      stage.snapCamera(new THREE.Vector3(h.x, h.y, h.z), new THREE.Vector3(target.heading.x, target.heading.y, target.heading.z));
-    }
-    if (target) {
-      const h = target.segments[0];
-      stage.followCamera(headVec.set(h.x, h.y, h.z), radiusFor(target.mass) + 12, dt, target.heading);
-    }
+    stage.lobbyCamera(time);
   }
   wasAlive = alive;
   sfx.boost(alive && me!.boosting);
+  sfx.music(hud.lobbyShown, dt);
 
   wormRenderer.update(worms, time, stage.camera.position);
   pelletRenderer.update(pellets.values(), time);
   hud.update(me, worms, myId, { bps: conn.bytesPerSec, rtt: conn.rtt }, ledger, dt);
-  radar.draw(stage.frame(), worms, holes, alive ? myId : spectating, time);
+  radar.draw(stage.frame(), worms, holes, myId, time);
   stage.renderSky(now / 1000);
   stage.renderer.render(stage.scene, stage.camera);
   requestAnimationFrame(frame);

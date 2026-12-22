@@ -169,8 +169,9 @@ export class Arena {
   }
 
   /** Puts a player whose stake is already paid on the map. */
-  enter(c: Client, stake: number) {
-    joinWorld(this.world, c.id, stake);
+  enter(c: Client, stake: number, seed: string | null = null) {
+    // On-chain rounds: a VRF seed (hex) decides the spawn point and where the scattered half lands.
+    joinWorld(this.world, c.id, stake, seed ? createRng(parseInt(seed.slice(0, 8), 16)) : undefined);
     c.inRound = true;
     this.sendAccount(c);
     this.announceNames();

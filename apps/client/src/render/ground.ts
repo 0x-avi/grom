@@ -1,4 +1,4 @@
-import { ASHFALL_HOLES, INNER_RADIUS, MID_RADIUS, OUTER_RADIUS, craterAt, type Vec3 } from "@worm/sim";
+import { ASHFALL_HOLES, INNER_RADIUS, LIP, MID_RADIUS, OUTER_RADIUS, craterAt, dot, holeCoords, wallAt, type Vec3 } from "@worm/sim";
 
 /**
  * How far the visible rock sits above or below the game's surface, per direction. The game walks on
@@ -12,6 +12,7 @@ const inner = new Float32Array(W * H);
 
 /** Records a surface mesh's height (triangle soup, game units) for each direction of the grid. */
 export function bakeGround(pos: Float32Array, base: number) {
+  rolled = null;
   const grid = base === OUTER_RADIUS ? outer : inner;
   const colOf = (lon: number) => ((lon + Math.PI) / (2 * Math.PI)) * W - 0.5;
   const rowOf = (lat: number) => (0.5 - lat / Math.PI) * H - 0.5;
@@ -59,14 +60,88 @@ function sample(grid: Float32Array, x: number, y: number, z: number): number {
   return (at(x0, y0) * (1 - fu) + at(x0 + 1, y0) * fu) * (1 - fv) + (at(x0, y0 + 1) * (1 - fu) + at(x0 + 1, y0 + 1) * fu) * fv;
 }
 
-/** Moves a game position onto the visible rock. */
-export function toGround(p: Vec3, out: { x: number; y: number; z: number }) {
+/**
+ * The same heights for something round: how high a ball of a given radius rests above the rock,
+ * so the sides of a thick worm don't cut into a slope its middle clears. Worked out once per size.
+ */
+const BALLS = [12, 26, 40];
+let rolled: { outer: Float32Array; inner: Float32Array }[] | null = null;
+
+function roll(grid: Float32Array, base: number, ball: number): Float32Array {
+  const out = new Float32Array(W * H);
+  // On the inside "up" is toward the centre, so heights flip.
+  const sign = base === OUTER_RADIUS ? 1 : -1;
+  const cell = (Math.PI * base) / H;
+  const reach = Math.ceil(ball / cell);
+  for (let row = 0; row < H; row++) {
+    const lat = (0.5 - (row + 0.5) / H) * Math.PI;
+    const squeeze = Math.max(0.05, Math.cos(lat));
+    const across = Math.min(W >> 2, Math.ceil(ball / (cell * squeeze)));
+    const skip = Math.max(1, Math.floor(across / 6));
+    for (let col = 0; col < W; col++) {
+      const own = grid[row * W + col] * sign;
+      const lon = -Math.PI + ((col + 0.5) / W) * 2 * Math.PI;
+      const n = { x: Math.cos(lat) * Math.cos(lon), y: Math.sin(lat), z: Math.cos(lat) * Math.sin(lon) };
+      let fade = 1; // to nothing at a crater's lip, which is drawn exactly
+      for (const h of ASHFALL_HOLES) {
+        if (dot(n, h.dir) < 0.9) continue;
+        const { dist, angle } = holeCoords(h, n);
+        fade = Math.min(fade, Math.max(0, (dist - wallAt(h, angle) - LIP + 4) / 8));
+      }
+      let best = own + 1.5; // a hair of cushion: the grid is coarser than the rock
+      if (fade > 0)
+        for (let j = -reach; j <= reach; j++) {
+          const r = row + j;
+          if (r < 0 || r >= H) continue;
+          for (let i = -across; i <= across; i += skip) {
+            const d2 = (j * cell) ** 2 + (i * cell * squeeze) ** 2;
+            if (d2 >= ball * ball) continue;
+            best = Math.max(best, grid[r * W + ((col + i + W) % W)] * sign + Math.sqrt(ball * ball - d2) - ball);
+          }
+        }
+      out[row * W + col] = (own + (best - own) * fade) * sign;
+    }
+  }
+  return out;
+}
+
+function height(outside: boolean, n: Vec3, ball: number): number {
+  const raw = outside ? outer : inner;
+  if (ball < BALLS[0] / 2) return sample(raw, n.x, n.y, n.z);
+  rolled ??= BALLS.map((b) => ({ outer: roll(outer, OUTER_RADIUS, b), inner: roll(inner, INNER_RADIUS, b) }));
+  let k = 0;
+  while (k < BALLS.length - 2 && ball > BALLS[k + 1]) k++;
+  const t = Math.max(0, Math.min(1, (ball - BALLS[k]) / (BALLS[k + 1] - BALLS[k])));
+  const at = (g: { outer: Float32Array; inner: Float32Array }) => sample(outside ? g.outer : g.inner, n.x, n.y, n.z);
+  return at(rolled[k]) * (1 - t) + at(rolled[k + 1]) * t;
+}
+
+/**
+ * Where a crater's exact lip meets the rough crust, the rock rises faster than the height grid can
+ * follow. A few units of lift, easing in and out on both sides of that seam, keep worms clear of it.
+ */
+function lipCushion(n: Vec3): number {
+  for (const h of ASHFALL_HOLES) {
+    if (dot(n, h.dir) < 0.95) continue;
+    const { dist, angle } = holeCoords(h, n);
+    const e = dist - wallAt(h, angle) - LIP;
+    if (e < -16 || e > 26) continue;
+    const t = e < 0 ? 1 + e / 16 : e < 8 ? 1 : 1 - (e - 8) / 18;
+    return 4 * t * t * (3 - 2 * t);
+  }
+  return 0;
+}
+
+/** Moves a game position onto the visible rock; `ball` is the radius of what rests there. */
+export function toGround(p: Vec3, out: { x: number; y: number; z: number }, ball = 0) {
   const r = Math.hypot(p.x, p.y, p.z) || 1;
   const n = { x: p.x / r, y: p.y / r, z: p.z / r };
   const outside = r >= MID_RADIUS;
-  let k = 1;
-  if (Math.abs(r - (outside ? OUTER_RADIUS : INNER_RADIUS)) < 0.5 && craterAt(ASHFALL_HOLES, n) < 0)
-    k = (r + sample(outside ? outer : inner, n.x, n.y, n.z)) / r;
+  const base = outside ? OUTER_RADIUS : INNER_RADIUS;
+  let up = 0;
+  if (Math.abs(r - base) < 0.5 && craterAt(ASHFALL_HOLES, n) < 0) up = height(outside, n, ball);
+  if (ball > 0 && Math.abs(r - base) < 8) up += lipCushion(n) * (outside ? 1 : -1);
+  const k = (r + up) / r;
   out.x = p.x * k;
   out.y = p.y * k;
   out.z = p.z * k;

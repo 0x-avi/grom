@@ -134,15 +134,19 @@ export function splitStake(stake: number): { fee: number; worm: number; scatter:
  * A player pays `stake` cents to enter: the fee goes to the treasury, the rest into the vault,
  * half as their worm and half scattered over the map.
  */
-export function joinWorld(world: World, id: number, stake: number): Worm {
+/** `rng` places this player's worm and scattered pellets (on-chain rounds seed it from a VRF). */
+export function joinWorld(world: World, id: number, stake: number, rng: Rng = world.rng): Worm {
   const { fee, worm, scatter: sc } = splitStake(stake);
   if (worm < CONFIG.minMass) throw new Error("stake too small");
   if (world.worms.get(id)?.alive) throw new Error("already playing");
   world.treasury += fee;
   world.vault += worm + sc;
   world.worms.delete(id);
+  const own = world.rng;
+  world.rng = rng;
   const w = spawnWorm(world, id, worm, false);
   scatter(world, sc, w.hue);
+  world.rng = own;
   return w;
 }
 
@@ -168,8 +172,20 @@ export function ledgerError(world: World): number {
 /** How far ahead of a new worm must be clear, so nobody dies before they have taken the controls. */
 const SPAWN_AHEAD = CONFIG.baseSpeed * 1.5;
 
+/** Where every live head is about to be if it holds its course, so nobody spawns across its path. */
+function pathsAhead(world: World): Vec3[] {
+  const out: Vec3[] = [];
+  for (const w of world.worms.values()) {
+    if (!w.alive || w.inCrater || w.side < 0) continue;
+    const n = normalize(w.segments[0]);
+    for (let d = 0; d <= SPAWN_AHEAD; d += CONFIG.spawnClearance / 2)
+      out.push(scale(add(scale(n, Math.cos(d / OUTER_RADIUS)), scale(w.heading, Math.sin(d / OUTER_RADIUS))), OUTER_RADIUS));
+  }
+  return out;
+}
+
 /** Is there room for a new worm's whole body and the stretch it is about to crawl? */
-function spawnIsClear(world: World, id: number, pos: Vec3, heading: Vec3, bodyLength: number, clearance: number): boolean {
+function spawnIsClear(world: World, id: number, pos: Vec3, heading: Vec3, bodyLength: number, clearance: number, paths: Vec3[]): boolean {
   const stepLen = clearance / 2;
   for (let d = -bodyLength; d <= SPAWN_AHEAD; d += stepLen) {
     const a = d / OUTER_RADIUS;
@@ -177,6 +193,7 @@ function spawnIsClear(world: World, id: number, pos: Vec3, heading: Vec3, bodyLe
     if (holeAt(world.holes, n) >= 0) return false;
     const p = scale(n, OUTER_RADIUS);
     if (world.bodies.anyNear(p.x, p.y, p.z, clearance, id)) return false;
+    for (const q of paths) if ((p.x - q.x) ** 2 + (p.y - q.y) ** 2 + (p.z - q.z) ** 2 < clearance * clearance) return false;
   }
   return true;
 }
@@ -190,9 +207,10 @@ export function spawnWorm(world: World, id: number, mass: number = CONFIG.startM
   let pos = randomSolidUnit(world);
   let heading = normalize(cross(pos, randomUnit(rng))); // any tangent direction
   const tries = 200;
+  const paths = pathsAhead(world);
   for (let attempt = 0; attempt < tries; attempt++) {
     // Ask for less room the longer it takes, so a crowded planet still gets its best available spot.
-    if (spawnIsClear(world, id, pos, heading, bodyLength, CONFIG.spawnClearance * (1 - (0.7 * attempt) / tries))) break;
+    if (spawnIsClear(world, id, pos, heading, bodyLength, CONFIG.spawnClearance * (1 - (0.7 * attempt) / tries), paths)) break;
     pos = randomSolidUnit(world);
     heading = normalize(cross(pos, randomUnit(rng)));
   }

@@ -115,7 +115,7 @@ export class Modes {
     const closed = mode === "mainnet" && !MAINNET_OPEN;
     const address = this.wallet?.address;
     const needWallet = this.onChain && !address;
-    $("walletName").textContent = mode === "demo" ? "demo credits" : address ? `${address.slice(0, 4)}…${address.slice(-4)}` : "";
+    $("walletName").textContent = mode === "demo" ? "Demo wallet" : address ? `${address.slice(0, 4)}…${address.slice(-4)}` : "No wallet";
     $("disconnect").style.display = address ? "inline" : "none";
     $("money").style.display = needWallet ? "none" : "block";
     $("connect").style.display = needWallet && !closed ? "grid" : "none";
@@ -135,6 +135,7 @@ export class Modes {
     }
     for (const c of choices) {
       const b = document.createElement("button");
+      b.className = "panel";
       if (c.icon) {
         const i = document.createElement("img");
         i.src = c.icon;
@@ -203,6 +204,9 @@ export class Modes {
         this.done();
         this.hud.setNote(m.text[0].toUpperCase() + m.text.slice(1), true);
         void this.refresh();
+        break;
+      case "vrf":
+        this.hud.feed(`Your spawn and pellets were drawn by MagicBlock VRF ${m.seed.slice(0, 8)}`);
         break;
       case "paid":
         this.hud.setPaid(m.cents, m.signature, m.refund, this.mode === "devnet");

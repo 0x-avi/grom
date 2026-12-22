@@ -44,7 +44,8 @@ export class Hud {
     const stakes = $("stakes");
     for (const s of CONFIG.stakeOptions) {
       const b = document.createElement("button");
-      b.textContent = usd(s);
+      b.className = "panel";
+      b.append(el("i", ""), el("b", "", usd(s)));
       b.dataset.stake = String(s);
       b.onclick = () => {
         this.stake = s;
@@ -72,15 +73,15 @@ export class Hud {
     for (const b of Array.from($("stakes").querySelectorAll("button"))) {
       const s = Number((b as HTMLButtonElement).dataset.stake);
       (b as HTMLButtonElement).disabled = s > this.credits;
-      b.classList.toggle("sel", s === this.stake);
+      b.setAttribute("aria-pressed", String(s === this.stake));
     }
     const { fee, worm, scatter } = splitStake(this.stake);
-    $("split").innerHTML = `${usd(this.stake)} → <b style="color:#7ee787">${usd(worm)}</b> worm · ${usd(scatter)} scattered on the map${fee ? ` · ${usd(fee)} fee` : ""}`;
+    $("split").innerHTML = `You start with <b>${usd(worm)}</b>. The other ${usd(scatter)} is scattered on the map${fee ? `, after a ${usd(fee)} fee` : ""}.`;
     const play = $("play") as HTMLButtonElement;
     play.disabled = this.busy || this.stake > this.credits;
-    play.textContent = this.playLabel;
+    $("playLabel").textContent = this.playLabel;
     $("faucet").textContent = this.faucetLabel;
-    $("faucet").style.display = this.faucetLabel && this.credits < CONFIG.stakeOptions[0] ? "block" : "none";
+    $("faucet").style.display = this.faucetLabel && this.credits < CONFIG.stakeOptions[0] ? "flex" : "none";
   }
 
   /** A stake is being placed: no second click. */
@@ -158,9 +159,8 @@ export class Hud {
   }
 
   showLobby(show: boolean, result?: { kind: "win" | "lose"; text: string }) {
-    $("board").style.display = show ? "none" : "block";
     ($("lobby") as HTMLElement).style.display = show ? "flex" : "none";
-    for (const id of ["stats", "help"]) ($(id) as HTMLElement).style.display = show ? "none" : "block";
+    document.body.classList.toggle("inlobby", show);
     if (result) {
       $("result").textContent = result.text;
       $("result").className = result.kind;
@@ -198,7 +198,7 @@ export class Hud {
     if (playing && me!.exiting) {
       const total = CONFIG.exitSeconds * CONFIG.tickRate;
       bar.style.display = "block";
-      $("exitText").textContent = `Cashing out ${usd(me!.mass)} — ${Math.ceil(me!.exitLeft / CONFIG.tickRate)} s`;
+      $("exitText").textContent = `Cashing out ${usd(me!.mass)} in ${Math.ceil(me!.exitLeft / CONFIG.tickRate)}s`;
       ($("exitFill") as HTMLElement).style.width = `${(1 - me!.exitLeft / total) * 100}%`;
     } else bar.style.display = "none";
 
@@ -209,11 +209,11 @@ export class Hud {
       $("rows").innerHTML = top
         .map((w) => {
           const cls = w.id === myId ? "me" : w.exiting ? "ex" : "";
-          const tag = w.exiting ? ` ⏏ ${Math.ceil(w.exitLeft / CONFIG.tickRate)}s` : "";
+          const tag = w.exiting ? ` · ${Math.ceil(w.exitLeft / CONFIG.tickRate)}s` : "";
           return `<div class="row ${cls}"><span>${w.id === myId ? "you" : wormLabel(w.id)}${tag}</span><span>${usd(w.mass)}</span></div>`;
         })
         .join("");
-      if (ledger) $("ledger").textContent = `pot ${usd(ledger.vault)} · paid out ${usd(ledger.paidOut)}`;
+      if (ledger) $("pool").textContent = usd(ledger.vault);
     }
   }
 
@@ -251,7 +251,7 @@ export class Hud {
   }
 
   setArena(n: number) {
-    $("arena").textContent = n ? `arena ${n} · ` : "";
+    $("arena").textContent = n ? `Arena ${n} · ` : "";
   }
 
   setStatus(s: string) {
