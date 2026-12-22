@@ -15,6 +15,8 @@ export class BodyLayout {
   readonly ups: THREE.Vector3[] = [];
   /** 0 to 1 per piece: how much it's gliding (near and inside craters). */
   readonly glide = new Float32Array(CONFIG.maxSegments + 1);
+  /** 0 to 1 per piece: its drawn size. Pieces buried under newer passes tuck in instead of poking through. */
+  readonly fit = new Float32Array(CONFIG.maxSegments + 1).fill(1);
   private lift = new Float32Array(CONFIG.maxSegments + 1);
   private rawLift = new Float32Array(CONFIG.maxSegments + 1);
 
@@ -38,6 +40,48 @@ export class BodyLayout {
       ground[i].x += ups[i].x * lift[i];
       ground[i].y += ups[i].y * lift[i];
       ground[i].z += ups[i].z * lift[i];
+    }
+    this.tuck(segs.length, r);
+  }
+
+  /**
+   * A pile can only get so tall, and a crater has only so much room. Whatever still overlaps after
+   * stacking is settled from the head back: the newest pass keeps its size, and each older piece
+   * shrinks toward the ground until it just touches what lies over it.
+   */
+  private tuck(count: number, r: number) {
+    const { ground, ups, fit } = this;
+    const cell = r * 2.2;
+    const key = (x: number, y: number, z: number) => ((x + 512) * 1024 + (y + 512)) * 1024 + (z + 512);
+    const cells = new Map<number, number[]>();
+    for (let j = 0; j < count; j++) {
+      const rj = r * segmentTaper(j, count);
+      const g = ground[j];
+      const up = ups[j];
+      const kx = Math.floor((g.x + up.x * rj) / cell);
+      const ky = Math.floor((g.y + up.y * rj) / cell);
+      const kz = Math.floor((g.z + up.z * rj) / cell);
+      let size = rj;
+      for (let a = -1; a <= 1; a++)
+        for (let b = -1; b <= 1; b++)
+          for (let c = -1; c <= 1; c++)
+            for (const i of cells.get(key(kx + a, ky + b, kz + c)) ?? []) {
+              if (j - i < NEIGHBOURS) continue;
+              const ri = r * segmentTaper(i, count) * fit[i] * 0.96; // resting on each other, barely pressed in
+              const vx = ground[i].x + ups[i].x * r * segmentTaper(i, count) * fit[i] - g.x;
+              const vy = ground[i].y + ups[i].y * r * segmentTaper(i, count) * fit[i] - g.y;
+              const vz = ground[i].z + ups[i].z * r * segmentTaper(i, count) * fit[i] - g.z;
+              // The largest ball standing on this piece's ground that only just touches piece i.
+              const facing = ri + vx * up.x + vy * up.y + vz * up.z;
+              if (facing > 0) size = Math.min(size, Math.max(0, (vx * vx + vy * vy + vz * vz - ri * ri) / (2 * facing)));
+            }
+      // Too small to read as a body: gone entirely, so it takes no room either.
+      fit[j] = size < rj * 0.3 ? 0 : size / rj;
+      if (!fit[j]) continue;
+      const k = key(kx, ky, kz);
+      const list = cells.get(k);
+      if (list) list.push(j);
+      else cells.set(k, [j]);
     }
   }
 

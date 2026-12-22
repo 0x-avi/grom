@@ -6,7 +6,7 @@ import { createRng, type Rng } from "./rng";
 import { craterAt } from "./surface";
 import { SegmentGrid } from "./segments";
 import { cross, dot, normalize, scale, add, type Vec3 } from "./vec3";
-import { createWorm, lengthFor, moveWorm, radiusFor, type Worm, type WormInput } from "./worm";
+import { createWorm, isCoiled, lengthFor, moveWorm, radiusFor, type Worm, type WormInput } from "./worm";
 
 export type DeathCause = "collision" | "debug" | "disconnect";
 
@@ -268,6 +268,7 @@ export function step(world: World, dt: number = 1 / CONFIG.tickRate): void {
 
   // 4. Cash-outs that survived the full countdown leave with their money.
   for (const w of world.worms.values()) {
+    if (w.alive && w.exitStartTick >= 0 && isCoiled(w)) w.exitStartTick++; // the clock stops while coiled up
     if (w.alive && w.exitStartTick >= 0 && exitTicksLeft(world, w) === 0) {
       const payout = w.mass;
       w.alive = false;

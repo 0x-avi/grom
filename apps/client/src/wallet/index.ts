@@ -2,6 +2,7 @@ import "./polyfill";
 import { CLUSTERS, HollowProgram, UNITS_PER_CENT, joinProof, type ClusterName } from "@worm/chain";
 import { isWalletAdapterCompatibleStandardWallet } from "@solana/wallet-adapter-base";
 import { StandardWalletAdapter } from "@solana/wallet-standard-wallet-adapter-base";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { getWallets } from "@wallet-standard/app";
 import nacl from "tweetnacl";
@@ -21,6 +22,13 @@ interface ActiveWallet {
   disconnect(): Promise<void>;
 }
 
+/** The Wallet Standard's signing feature. */
+interface SignFeature {
+  "solana:signTransaction": {
+    signTransaction(input: { account: unknown; chain: string; transaction: Uint8Array }): Promise<readonly { signedTransaction: Uint8Array }[]>;
+  };
+}
+
 const LAST_KEY = "hollow-wallet";
 
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
@@ -32,6 +40,9 @@ export class ChainWallet {
   private active: ActiveWallet | null = null;
   /** Signs in-game requests for this round, so the wallet only pops up once, for the stake. */
   private session: Keypair | null = null;
+
+  /** Called when the person switches account, or disconnects, inside their wallet. */
+  onAccount: () => void = () => {};
 
   constructor(readonly cluster: ClusterName) {
     const c = CLUSTERS[cluster];
@@ -91,21 +102,46 @@ export class ChainWallet {
     const adapter = new StandardWalletAdapter({ wallet });
     await (silent ? adapter.autoConnect() : adapter.connect());
     if (!adapter.publicKey || !("signTransaction" in adapter) || !adapter.signTransaction) throw new Error(`${id} can't sign transactions here`);
-    const sign = adapter.signTransaction.bind(adapter);
-    return { name: id, publicKey: adapter.publicKey, sign: (tx) => sign(tx), disconnect: () => adapter.disconnect() };
+    // Ask the wallet directly: the adapter leaves out which network the transaction is for, and the
+    // wallet then checks it against whichever one it is set to, and quotes that network's fee.
+    const sign = async (tx: Transaction) => {
+      const account = wallet.accounts.find((a) => a.address === adapter.publicKey?.toBase58());
+      const feature = (wallet.features as Partial<SignFeature>)["solana:signTransaction"];
+      if (!account || !feature) throw new Error(`${id} can't sign transactions here`);
+      const transaction = new Uint8Array(tx.serialize({ requireAllSignatures: false, verifySignatures: false }));
+      const [out] = await feature.signTransaction({ account, chain: `solana:${this.cluster}`, transaction });
+      return Transaction.from(out.signedTransaction);
+    };
+    const active: ActiveWallet = { name: id, publicKey: adapter.publicKey, sign, disconnect: () => adapter.disconnect() };
+    adapter.on("connect", (key) => {
+      if (this.active !== active || key.equals(active.publicKey)) return;
+      active.publicKey = key;
+      this.onAccount();
+    });
+    adapter.on("disconnect", () => {
+      if (this.active !== active) return;
+      this.active = null;
+      this.onAccount();
+    });
+    return active;
   }
 
-  /** Spendable balances: game money in cents, and SOL for fees. */
-  async balance(): Promise<{ cents: number; sol: number }> {
-    if (!this.active) return { cents: 0, sol: 0 };
+  /** Where to see the wallet's game money on Solana's explorer. */
+  get explorer(): string {
+    const at = this.active ? this.program.tokenAccount(this.active.publicKey).toBase58() : "";
+    return `https://explorer.solana.com/address/${at}${this.cluster === "mainnet" ? "" : `?cluster=${this.cluster}`}`;
+  }
+
+  /** What the wallet holds: game money in cents, SOL, and (on devnet) Circle's USDC, which the arena can't take. */
+  async balance(): Promise<{ cents: number; sol: number; other: number }> {
+    if (!this.active) return { cents: 0, sol: 0, other: 0 };
     const key = this.active.publicKey;
-    const [sol, token] = await Promise.all([
-      this.conn.getBalance(key),
-      this.conn.getAccountInfo(this.program.tokenAccount(key)),
-    ]);
+    const { otherUsdc } = CLUSTERS[this.cluster];
+    const tokens = [this.program.tokenAccount(key), ...(otherUsdc ? [getAssociatedTokenAddressSync(otherUsdc, key, true)] : [])];
+    const [wallet, token, other] = await this.conn.getMultipleAccountsInfo([key, ...tokens]);
     // Token account layout: mint 32, owner 32, amount u64.
-    const units = token ? Number(new DataView(token.data.buffer, token.data.byteOffset).getBigUint64(64, true)) : 0;
-    return { cents: Math.floor(units / UNITS_PER_CENT), sol: sol / 1e9 };
+    const units = (a: typeof token | undefined) => (a ? Number(new DataView(a.data.buffer, a.data.byteOffset).getBigUint64(64, true)) : 0);
+    return { cents: Math.floor(units(token) / UNITS_PER_CENT), sol: (wallet?.lamports ?? 0) / 1e9, other: units(other) / 1e6 };
   }
 
   /** One approval: deposits the stake and hands the round's account to the rollup. */
@@ -118,7 +154,7 @@ export class ChainWallet {
       this.program.join(w.publicKey, cents * UNITS_PER_CENT, this.session.publicKey),
       this.program.delegatePlayer(w.publicKey),
     );
-    note("Approve the stake in your wallet…");
+    note(this.cluster === "devnet" ? "Approve in your wallet. It's on devnet: no real money or fees." : "Approve the stake in your wallet…");
     const signed = await w.sign(tx);
     note("Depositing your stake on Solana…");
     const signature = await this.conn.sendRawTransaction(signed.serialize());

@@ -20,6 +20,8 @@ const SYNC_MS = 2000;
 const FAUCET_USDC = 20 * 100 * UNITS_PER_CENT;
 const FAUCET_LAMPORTS = 30_000_000; // 0.03 SOL: rent and fees for many rounds
 const FAUCET_COOLDOWN_MS = 60_000;
+/** People on one network share an address, so it gets more refills a minute than one wallet does. */
+const FAUCET_PER_IP = 6;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -49,6 +51,7 @@ export class ChainRounds {
   /** Wallets with a join, payout or refund under way. */
   private readonly busy = new Set<string>();
   private readonly faucetAt = new Map<string, number>();
+  private readonly faucetIps = new Map<string, number[]>();
   /** Rollup writes run one batch after another, so a death always lands before its spill is eaten. */
   private queue: Promise<unknown> = Promise.resolve();
   private syncing = false;
@@ -343,8 +346,10 @@ export class ChainRounds {
   async faucet(walletStr: string, ip: string): Promise<void> {
     if (this.cluster.name !== "devnet") throw new Error("no faucet here");
     const wallet = new PublicKey(walletStr);
-    for (const k of [wallet.toBase58(), ip])
-      if (Date.now() - (this.faucetAt.get(k) ?? 0) < FAUCET_COOLDOWN_MS) throw new Error("one refill a minute, please");
+    const now = Date.now();
+    if (now - (this.faucetAt.get(wallet.toBase58()) ?? 0) < FAUCET_COOLDOWN_MS) throw new Error("this wallet was just refilled: give it a few seconds to show up");
+    const recent = (this.faucetIps.get(ip) ?? []).filter((t) => now - t < FAUCET_COOLDOWN_MS);
+    if (recent.length >= FAUCET_PER_IP) throw new Error("too many refills from your network: try again in a minute");
     const to = this.program.tokenAccount(wallet);
     const [sol, usdc] = await Promise.all([
       this.l1.getBalance(wallet),
@@ -359,7 +364,13 @@ export class ChainRounds {
         createTransferCheckedInstruction(this.program.tokenAccount(me), this.cluster.mint, to, me, FAUCET_USDC, 6),
       );
     if (!ixs.length) throw new Error("you already have enough test money");
-    for (const k of [wallet.toBase58(), ip]) this.faucetAt.set(k, Date.now());
-    await this.send(this.l1, ixs);
+    this.faucetAt.set(wallet.toBase58(), now);
+    this.faucetIps.set(ip, [...recent, now]);
+    try {
+      await this.send(this.l1, ixs);
+    } catch (e) {
+      this.faucetAt.delete(wallet.toBase58()); // nothing arrived, so let them try again
+      throw e;
+    }
   }
 }

@@ -20,6 +20,8 @@ export interface Cluster {
   program: PublicKey;
   mint: PublicKey;
   currency: string;
+  /** Circle's own devnet USDC. The arena can't take it; the lobby shows it so nobody wonders where it went. */
+  otherUsdc?: PublicKey;
 }
 
 const ASIA = new PublicKey("MAS1Dt9qreoRMQ14YQuhg8UTZMMzDdKhmkZMECCzk57");
@@ -34,6 +36,7 @@ export const CLUSTERS: Record<ClusterName, Cluster> = {
     program: PROGRAM,
     mint: new PublicKey("27TmMatw2pcUcw6iMnahZQA1NaUDth8oChmcg7qyfu17"),
     currency: "test USDC",
+    otherUsdc: new PublicKey("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"),
   },
   /** Real money. The server refuses this mode unless it is explicitly switched on (MAINNET_ENABLED=1). */
   mainnet: {

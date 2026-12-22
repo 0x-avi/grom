@@ -71,6 +71,8 @@ export class Modes {
     $("riskOk").onchange = () => {
       if (this.riskAccepted) this.hud.setNote("");
     };
+    // Money may have arrived while they were in their wallet or at a faucet.
+    window.addEventListener("focus", () => void this.refresh());
     this.render();
     if (this.mode !== "demo") void this.openWallet();
   }
@@ -124,11 +126,18 @@ export class Modes {
     this.explain = explainError;
     const w = (this.wallet = new ChainWallet(mode));
     w.onChoices(() => this.render());
+    w.onAccount = () => {
+      if (w !== this.wallet) return;
+      this.hud.setCredits(0);
+      if (w.address) this.connected();
+      else this.render();
+    };
     this.render();
     if (await w.reconnect()) this.connected();
   }
 
   private connected() {
+    $("holdings").textContent = "Reading your balance from Solana…";
     this.announce();
     this.render();
     void this.refresh();
@@ -143,8 +152,18 @@ export class Modes {
     const w = this.wallet;
     if (!w?.address) return;
     try {
-      const { cents } = await w.balance();
-      if (w === this.wallet) this.hud.setCredits(cents);
+      const address = w.address;
+      const { cents, sol, other } = await w.balance();
+      if (w !== this.wallet || w.address !== address) return; // switched meanwhile
+      this.hud.setCredits(cents);
+      const dev = this.mode === "devnet";
+      const lines = [`In this wallet on ${this.mode}: ${sol.toFixed(sol && sol < 0.01 ? 5 : 3)} SOL · ${(cents / 100).toFixed(2)} ${dev ? "GROM test USDC" : "USDC"}${other ? ` · ${other.toFixed(2)} Circle USDC` : ""}`];
+      if (dev && cents < 100) lines.push(`Stakes use GROM's own test USDC${other ? ", not Circle's" : ""}. Get 20 free with the button below.`);
+      $("holdings").textContent = lines.join("\n");
+      if (cents) {
+        const a = Object.assign(document.createElement("a"), { href: w.explorer, target: "_blank", rel: "noopener", textContent: "See it on Solana" });
+        $("holdings").append(" ", a);
+      }
     } catch {
       this.hud.setNote("Couldn't read your balance from Solana. Retrying…");
       setTimeout(() => void this.refresh(), 4000);
@@ -161,6 +180,7 @@ export class Modes {
     const needWallet = this.onChain && !address;
     $("walletName").textContent = mode === "demo" ? "Demo wallet" : address ? `${address.slice(0, 4)}…${address.slice(-4)}` : "No wallet";
     $("disconnect").style.display = address ? "inline" : "none";
+    $("holdings").style.display = this.onChain && address && !closed && !this.naming ? "block" : "none";
     $("nick").style.display = this.naming ? "grid" : "none";
     $("nickNow").style.display = this.naming ? "none" : "block";
     $("nickName").textContent = this.nick;

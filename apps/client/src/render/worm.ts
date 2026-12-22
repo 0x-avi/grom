@@ -27,9 +27,14 @@ const SWELL = 0.07;
 const STREAMLINE = 2;
 const FLOAT = 3;
 /** Wind trails round a boosting worm: lines per worm, pieces they cover, and room for everyone's. */
-const STRANDS = 3;
+const STRANDS = 5;
 const TRAIL_PIECES = 60;
-const TRAIL_VERTS = 2 * STRANDS * TRAIL_PIECES * 20;
+/** Streaks flying off a boosting worm. */
+const SPARKS = 56;
+/** Two triangles per stretch of ribbon and per streak. */
+/** The corners of a streak's two triangles: which end, and which side. */
+const CORNERS = [[0, -1], [0, 1], [1, -1], [1, -1], [0, 1], [1, 1]];
+const TRAIL_VERTS = 6 * (STRANDS * TRAIL_PIECES + SPARKS) * 20;
 
 /** Boost and Glide, layered on the body's own motion; `boost` and `glide` run 0 to 1. The flutter rolls toward the tail. */
 function flightPose(out: number[], time: number, i: number, boost: number, glide: number) {
@@ -158,7 +163,7 @@ export class WormRenderer {
   private weights = [0, 0, 0, 0];
   /** 0 to 1 per worm, eased, so boosting starts and stops smoothly. */
   private boosts = new Map<number, number>();
-  private trails: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+  private trails: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private trailVerts = 0;
   private a = new THREE.Vector3();
   private b = new THREE.Vector3();
@@ -180,7 +185,7 @@ export class WormRenderer {
     this.morphProbe.morphTargetInfluences = this.weights;
     const lines = new THREE.BufferGeometry();
     for (const name of ["position", "color"]) lines.setAttribute(name, new THREE.BufferAttribute(new Float32Array(TRAIL_VERTS * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    this.trails = new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.trails = new THREE.Mesh(lines, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
     this.trails.frustumCulled = false;
     scene.add(this.trails);
 
@@ -241,36 +246,57 @@ export class WormRenderer {
     this.q.setFromRotationMatrix(this.m);
   }
 
-  /** Wind streaming back over a boosting worm: glowing lines that hug the body, with bright pulses running to the tail. */
-  private trail(count: number, r: number, boost: number, time: number) {
-    const { ground, ups } = this.layout;
-    const pieces = Math.min(count - 1, TRAIL_PIECES);
-    if (pieces < 2) return;
+  /** One glowing quad from `a` to `b`, turned to face the camera. */
+  private streak(a: THREE.Vector3, b: THREE.Vector3, width: number, eye: THREE.Vector3, from: number, to: number) {
+    if (this.trailVerts + 6 > TRAIL_VERTS || from + to < 0.01) return;
     const pos = this.trails.geometry.getAttribute("position") as THREE.BufferAttribute;
     const rgb = this.trails.geometry.getAttribute("color") as THREE.BufferAttribute;
-    for (let k = -1; k <= 1; k++) {
+    const wide = this.u.subVectors(b, a).cross(this.p.subVectors(eye, b)).setLength(width / 2);
+    const { r, g, b: blue } = this.c;
+    for (const [end, sign] of CORNERS) {
+      const at = end ? b : a;
+      const k = end ? to : from;
+      pos.setXYZ(this.trailVerts, at.x + wide.x * sign, at.y + wide.y * sign, at.z + wide.z * sign);
+      rgb.setXYZ(this.trailVerts++, r * k, g * k, blue * k);
+    }
+  }
+
+  /** Boost: ribbons of wind over the body with bright pulses running to the tail, and streaks torn off its sides. */
+  private trail(count: number, r: number, boost: number, time: number, hue: number, eye: THREE.Vector3) {
+    const { ground, ups, fit } = this.layout;
+    const pieces = Math.min(count - 1, TRAIL_PIECES);
+    if (pieces < 2) return;
+    /** A point `out` from the middle of piece i, `angle` round from its top; leaves the piece's forward in `fx`. */
+    const around = (i: number, angle: number, out: number, to: THREE.Vector3) => {
+      const g = ground[i];
+      const near = ground[i ? i - 1 : 1];
+      this.fx.set(near.x - g.x, near.y - g.y, near.z - g.z).multiplyScalar(i ? 1 : -1).normalize();
+      this.fz.crossVectors(this.fx, ups[i]).normalize();
+      return to.set(g.x, g.y, g.z).addScaledVector(ups[i], r * segmentTaper(i, count) + Math.cos(angle) * out).addScaledVector(this.fz, Math.sin(angle) * out);
+    };
+    for (let k = 0; k < STRANDS; k++) {
+      const side = k - (STRANDS - 1) / 2;
+      this.c.setHSL(k % 2 ? 0.52 : hue, 1, 0.62);
       let was = 0;
       for (let i = 0; i <= pieces; i++) {
-        const g = ground[i];
-        const near = ground[i ? i - 1 : 1];
         const ri = r * segmentTaper(i, count);
-        const angle = k * 1.03 + 0.055 * Math.sin(i - time * 12 + k);
-        const out = ri * (1.29 + 0.05 * Math.cos(i * 1.5 - time * 9));
-        this.fx.set(near.x - g.x, near.y - g.y, near.z - g.z).multiplyScalar(i ? 1 : -1);
-        this.fz.crossVectors(this.fx, ups[i]).normalize();
-        this.b.set(g.x, g.y, g.z).addScaledVector(ups[i], ri + Math.cos(angle) * out).addScaledVector(this.fz, Math.sin(angle) * out);
-        const power = boost * Math.sin((Math.PI * i) / pieces) * (0.07 + 0.86 * Math.max(0, Math.cos(i * 0.9 - time * 16 + k * 2)) ** 3);
-        if (i && this.trailVerts + 2 <= TRAIL_VERTS) {
-          const v = this.trailVerts;
-          pos.setXYZ(v, this.a.x, this.a.y, this.a.z);
-          pos.setXYZ(v + 1, this.b.x, this.b.y, this.b.z);
-          rgb.setXYZ(v, was * (k ? 0.48 : 1), was * (k ? 0.9 : 0.54), was);
-          rgb.setXYZ(v + 1, power * (k ? 0.48 : 1), power * (k ? 0.9 : 0.54), power);
-          this.trailVerts += 2;
-        }
+        around(i, side * 0.62 + 0.08 * Math.sin(i - time * 12 + k), ri * (1.35 + 0.1 * Math.cos(i * 1.5 - time * 9)), this.b);
+        const power = fit[i] < 1 ? 0 : boost * Math.sin((Math.PI * (i + 1)) / (pieces + 2)) * (0.22 + 1.1 * Math.max(0, Math.cos(i * 0.7 - time * 18 + k * 2)) ** 3);
+        if (i) this.streak(this.a, this.b, ri * 0.2, eye, was, power);
         was = power;
         this.a.copy(this.b);
       }
+    }
+    for (let k = 0; k < SPARKS; k++) {
+      const seed = (k * 0.618034) % 1;
+      const age = (time * (1.7 + seed) + k * 0.37) % 1;
+      const i = Math.min(pieces, Math.floor(((k * 0.754877) % 1) * pieces));
+      if (fit[i] < 1) continue;
+      around(i, (seed - 0.5) * 3.4, r * (1.15 + age * 1.9), this.a);
+      this.a.addScaledVector(this.fx, -age * r * 4);
+      this.b.copy(this.a).addScaledVector(this.fx, -r * (0.7 + 1.3 * (1 - age)));
+      this.c.setHSL(k % 3 ? hue : 0.52, 1, 0.68);
+      this.streak(this.a, this.b, r * 0.11, eye, boost * (1 - age) * 1.3, 0);
     }
   }
 
@@ -293,11 +319,12 @@ export class WormRenderer {
       let boost = this.boosts.get(w.id) ?? 0;
       boost += ((w.boosting ? 1 : 0) - boost) * (1 - Math.exp(-dt * 9));
       this.boosts.set(w.id, boost);
-      if (boost > 0.015) this.trail(segs.length, r, boost, time);
+      if (boost > 0.015) this.trail(segs.length, r, boost, time, w.hue, eye);
       this.lastUp.copy(ups[segs.length - 1]);
       // Draw tail → head so pieces nearer the head render on top where they overlap.
       for (let i = segs.length - 1; i >= 1 && n < MAX_SEGMENTS; i--) {
-        const rr = r * segmentTaper(i, segs.length);
+        const rr = r * segmentTaper(i, segs.length) * this.layout.fit[i];
+        if (!rr) continue; // buried under newer passes of its own body
         // Wind phase for this piece: the wave rolls from head to tail.
         const d = wind ? wind.duration : 2.4;
         const phase = (((windTime - i * WIND_DELAY) % d) + d) % d;
@@ -327,7 +354,7 @@ export class WormRenderer {
         }
         // Each player's colour, in slight bands; boost makes the body pulse brighter.
         const band = Math.floor(i / 3) % 2 === 0 ? 0.5 : 0.43;
-        const glow = w.boosting ? 0.12 + 0.1 * Math.sin(time * 20 - i * 0.6) : 0;
+        const glow = boost * (0.12 + 0.3 * Math.max(0, Math.cos(i * 0.55 - time * 22)) ** 4);
         if (w.exiting) {
           // Cashing out: the whole body ripples gold so everyone can spot the money leaving.
           const wave = 0.5 + 0.5 * Math.sin(time * 6 - i * 0.35);
@@ -364,7 +391,7 @@ export class WormRenderer {
         flightPose(this.weights, time, 0, boost, glide[0]);
         for (let k = 0; k < infl.length; k++) infl[k] = this.weights[k] ?? 0;
         const mat = mesh.material as THREE.MeshStandardMaterial;
-        mat.emissiveIntensity = w.exiting ? 0.35 + 0.25 * Math.sin(time * 6) : w.boosting ? 0.15 : 0;
+        mat.emissiveIntensity = w.exiting ? 0.35 + 0.25 * Math.sin(time * 6) : 0.6 * boost;
       }
 
       let beam = this.beams.get(w.id);

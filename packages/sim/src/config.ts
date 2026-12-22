@@ -53,6 +53,8 @@ export const CONFIG = {
   startCredits: 2000,
   /** Seconds you must survive after pressing E to cash out. */
   exitSeconds: 30,
+  /** The cash-out clock stops while your last stretch of body (up to this long) closes a ring round you. */
+  coilWindow: 2400,
   /** Default worm mass when spawned directly (tests / no stake). */
   startMass: 50,
   /** Boost can't drain you below this. */

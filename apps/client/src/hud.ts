@@ -55,6 +55,9 @@ function dot(w: NetWorm) {
 }
 
 export class Hud {
+  /** The last cash-out time seen, and when it last changed: it stands still while you're coiled up. */
+  private exitWas = -1;
+  private exitMoved = 0;
   private frames = 0;
   private fpsTime = 0;
   private boardTime = 0;
@@ -255,7 +258,11 @@ export class Hud {
     if (playing && me!.exiting) {
       const total = CONFIG.exitSeconds * CONFIG.tickRate;
       bar.style.display = "block";
-      $("exitText").textContent = `Cashing out ${usd(me!.mass)}`;
+      // The server stops the clock while you hide in a ring of your own body.
+      if (me!.exitLeft !== this.exitWas) this.exitMoved = performance.now();
+      this.exitWas = me!.exitLeft;
+      const stuck = performance.now() - this.exitMoved > 500;
+      $("exitText").textContent = stuck ? "Clock stopped: uncoil and keep moving" : `Cashing out ${usd(me!.mass)}`;
       $("exitLeft").textContent = `${secondsLeft(me!)}s`;
       ($("exitFill") as HTMLElement).style.width = `${(1 - me!.exitLeft / total) * 100}%`;
     } else bar.style.display = "none";

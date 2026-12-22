@@ -212,4 +212,23 @@ export function moveWorm(w: Worm, dt: number, holes: Hole[] = []): boolean {
   return switched;
 }
 
+/**
+ * Is the worm hiding in a ring of its own body? True when the last stretch of its body never gets
+ * far from the head: it has gone all the way round and is lapping itself. (A quarter of its length,
+ * where a full ring reaches a third, so doubling back through a crater doesn't count.)
+ */
+export function isCoiled(w: Worm): boolean {
+  const reach = Math.min(w.bodyLength, CONFIG.coilWindow);
+  const far = reach / 4;
+  const [head] = w.trail;
+  let walked = 0;
+  for (let i = 1; i < w.trail.length && walked < reach; i++) {
+    const a = w.trail[i - 1];
+    const b = w.trail[i];
+    walked += Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    if (Math.hypot(b.x - head.x, b.y - head.y, b.z - head.z) > far) return false;
+  }
+  return true;
+}
+
 export { INNER_RADIUS, OUTER_RADIUS };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONFIG, createRng, createWorld, joinWorld, kill, ledgerError, removeWorm, setInput, splitStake, step, toggleExit, type Vec3 } from "../src";
+import { CONFIG, createRng, createWorld, exitTicksLeft, joinWorld, kill, ledgerError, removeWorm, setInput, spawnWorm, splitStake, step, toggleExit, type Vec3 } from "../src";
 
 describe("money", () => {
   it("splits a stake with no fee: half is the worm, half is scattered", () => {
@@ -103,5 +103,33 @@ describe("money", () => {
     }
     expect(deaths).toBeGreaterThan(5);
     void exits;
+  });
+
+  it("the cash-out clock stops while you hide in your own coil, and runs again once you leave", () => {
+    const left = (mass: number, circle: boolean, seconds: number) => {
+      const world = createWorld(5);
+      const w = spawnWorm(world, 1, mass);
+      const turn = () => {
+        const [h, n] = [w.heading, w.up];
+        return { x: h.y * n.z - h.z * n.y, y: h.z * n.x - h.x * n.z, z: h.x * n.y - h.y * n.x };
+      };
+      const go = (secs: number, round: boolean) => {
+        for (let i = 0; i < secs * CONFIG.tickRate && w.alive; i++) {
+          setInput(world, 1, { targetDir: round ? turn() : null, boost: false });
+          step(world);
+        }
+      };
+      go(12, circle);
+      toggleExit(world, 1);
+      go(seconds, circle);
+      const coiled = exitTicksLeft(world, w) / CONFIG.tickRate;
+      go(16, false);
+      return { coiled, after: exitTicksLeft(world, w) / CONFIG.tickRate };
+    };
+    const coil = left(1000, true, 10);
+    expect(coil.coiled).toBeGreaterThan(29);
+    expect(coil.after).toBeLessThan(26);
+    // Going straight, the clock always runs.
+    expect(left(1000, false, 10).coiled).toBeCloseTo(20, 0);
   });
 });
